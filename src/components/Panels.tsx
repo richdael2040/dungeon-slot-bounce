@@ -4,23 +4,33 @@ import { CHARMS, HACKS, MAX_CHARMS, MAX_HACKS, TRAITS } from '../data/upgrades';
 import { battleEntries, battleShare, fmt } from '../engine/battle';
 import { heroBonus } from '../engine/draw';
 import { CHARM_ICONS, HACK_ICONS } from '../engine/pixelSprites';
-import { MAX_HEARTS, Run } from '../engine/run';
+import { activeCharms, charmLevel, maxHearts, Run } from '../engine/run';
 import { getRegion } from '../data/waves';
 import { Hero, ReportEntry } from '../types/game';
 import { HeroSprite, Sprite } from './Sprite';
 
-export const Hearts: React.FC<{ n: number }> = ({ n }) => (
+export const Hearts: React.FC<{ n: number; max: number }> = ({ n, max }) => (
   <div className="plate hearts" aria-label={`하트 ${n}개`}>
-    {Array.from({ length: MAX_HEARTS }, (_, i) => (
+    {Array.from({ length: max }, (_, i) => (
       <i key={i} className={i < n ? 'heart' : 'heart off'} />
     ))}
   </div>
 );
 
-export const TopBar: React.FC<{ run: Run; muted: boolean; onMute: () => void; onCodex: () => void; onMenu: () => void }> = ({
+export const TopBar: React.FC<{
+  run: Run;
+  stars: number;
+  muted: boolean;
+  onMute: () => void;
+  onStars: () => void;
+  onCodex: () => void;
+  onMenu: () => void;
+}> = ({
   run,
+  stars,
   muted,
   onMute,
+  onStars,
   onCodex,
   onMenu,
 }) => {
@@ -35,7 +45,7 @@ export const TopBar: React.FC<{ run: Run; muted: boolean; onMute: () => void; on
       <div className="plate region" style={{ color: region.themeColor }}>
         {region.nameKo} {endless ? `${run.wave}층` : `${at}/${len}`}
       </div>
-      <Hearts n={run.hearts} />
+      <Hearts n={run.hearts} max={maxHearts(run)} />
       {share === null ? (
         <div className="track">
           <div className="track-fill" style={{ width: at === len ? '100%' : `${3 + ((at - 1) / (len - 1)) * 76}%` }} />
@@ -52,6 +62,9 @@ export const TopBar: React.FC<{ run: Run; muted: boolean; onMute: () => void; on
           <div className="gauge-them">{100 - pct}%</div>
         </div>
       )}
+      <button className="plate btn-flat" onClick={onStars} aria-label={`별 트리, 별 ${stars}개`}>
+        <span className="star">★</span>&nbsp;{stars}
+      </button>
       <button className="plate btn-flat" onClick={onCodex}>
         도감
       </button>
@@ -70,7 +83,7 @@ const Row: React.FC<{ e: ReportEntry; value: number; max: number }> = ({ e, valu
     <i style={{ width: `${max ? (value / max) * 100 : 0}%`, background: HERO_CLASSES[e.classId].color }} />
     <span>
       <b style={{ color: HERO_CLASSES[e.classId].color }}>
-        {heroName(e.classId, e.level)} Lv.{e.level}
+        {heroName(e.classId, e.level, e.adv)} Lv.{e.level}
       </b>{' '}
       <em style={{ color: HERO_GRADES[e.grade].color }}>{HERO_GRADES[e.grade].nameKo}</em>
       {!e.alive && ' 쓰러짐'}
@@ -91,13 +104,16 @@ export const Report: React.FC<{ run: Run }> = ({ run }) => {
             <b>소환</b> 슬롯을 돌려 용사를 뽑습니다. 같은 그림 3칸부터 패턴입니다.
           </li>
           <li>
-            <b>발사</b> 당구판에서 당겼다 놓습니다. 벽의 색 막대는 능력치, 과녁에 멈추면 공격력 배율입니다.
+            <b>발사</b> 당겼다 놓습니다. 벽의 색 막대는 능력치, 과녁은 공격력 배율입니다.
           </li>
           <li>
             <b>합체</b> 같은 직업·같은 레벨끼리 부딪치면 레벨이 오르고 특성을 고릅니다.
           </li>
           <li>
-            <b>전투</b> 용사들이 알아서 앞으로 나가 싸웁니다.
+            <b>전투</b> 용사들이 알아서 싸웁니다.
+          </li>
+          <li>
+            <b>성장</b> 골드로 부적 강화와 전직을 하고, 별은 져도 남아 다음 판을 돕습니다.
           </li>
         </ol>
       </div>
@@ -132,18 +148,19 @@ const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 export const HeroCard: React.FC<{ hero: Hero; run: Run }> = ({ hero, run }) => {
   const def = HERO_CLASSES[hero.classId];
-  const s = combatStats(hero, run.charms, run.hacks);
+  const s = combatStats(hero, activeCharms(run), run.hacks, run.stars);
   const traits = [...new Set(hero.traits)];
   return (
     <div className="report herocard">
       <div className="hc-head">
-        <HeroSprite classId={hero.classId} level={hero.level} scale={hero.classId === 'dragon' ? 1.8 : 3} />
+        <HeroSprite classId={hero.classId} level={hero.level} adv={hero.adv} scale={hero.classId === 'dragon' ? 1.8 : 3} />
         <div>
           <h3 style={{ color: def.color }}>
-            {heroName(hero.classId, hero.level)} Lv.{hero.level}
+            {heroName(hero.classId, hero.level, hero.adv)} Lv.{hero.level}
           </h3>
           <em style={{ color: HERO_GRADES[hero.grade].color }}>
             {HERO_GRADES[hero.grade].nameKo} · {def.roleKo}
+            {hero.adv && ' · 스킬 1.5배'}
           </em>
         </div>
       </div>
@@ -207,9 +224,11 @@ export const ItemSlots: React.FC<{ run: Run; big?: boolean }> = ({ run, big }) =
     <div className="slots gold" aria-label="부적">
       {Array.from({ length: MAX_CHARMS }, (_, i) => {
         const id = run.charms[i];
+        const lv = id ? charmLevel(run, id) : 0;
         return (
-          <div key={i} className="islot" data-tip={id ? `${CHARMS[id].nameKo}: ${CHARMS[id].descKo}` : '부적 칸 · 상인에게서 삽니다'}>
+          <div key={i} className="islot" data-tip={id ? `${CHARMS[id].nameKo} Lv.${lv}: ${CHARMS[id].desc(lv)}` : '부적 칸 · 상인에게서 삽니다'}>
             {id && <Sprite sprite={CHARM_ICONS[id]} scale={big ? 2.7 : 1.8} />}
+            {lv > 1 && <b className={`lv lv${lv}`}>{lv}</b>}
           </div>
         );
       })}

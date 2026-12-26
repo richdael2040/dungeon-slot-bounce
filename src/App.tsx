@@ -10,22 +10,26 @@ import {
   ShopModal,
   TitleScreen,
 } from './components/Modals';
+import { PromoteModal, StarTree } from './components/Growth';
 import { BattleBar, HeroCard, ItemSlots, Report, TopBar } from './components/Panels';
 import { sound } from './engine/audio';
 import { createCamera, drawField, NPC_POS } from './engine/fieldRenderer';
+import { loadMeta, saveMeta, unlock } from './engine/meta';
 import * as R from './engine/run';
 import { drawSlot } from './engine/slotRenderer';
 import { MAX_AIM, TABLE_H, TABLE_W } from './engine/table';
 import { drawTable, TableUi } from './engine/tableRenderer';
+import { StarId } from './types/game';
 
 const STAGE_W = 1280;
 const STAGE_H = 720;
-type Panel = 'shop' | 'scout' | 'patterns' | 'codex' | 'menu' | null;
+type Panel = 'shop' | 'trainer' | 'stars' | 'scout' | 'patterns' | 'codex' | 'menu' | null;
 
 export default function App() {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const runRef = useRef<R.Run>(null as unknown as R.Run);
-  if (!runRef.current) runRef.current = R.newRun();
+  if (!runRef.current) runRef.current = R.newRun(Math.random, loadMeta().nodes);
+  const [meta, setMeta] = useState(loadMeta);
   const [saved, setSaved] = useState(() => R.loadRun());
   const [screen, setScreen] = useState<'title' | 'game'>('title');
   const [panel, setPanel] = useState<Panel>(null);
@@ -78,6 +82,7 @@ export default function App() {
       }
       if (r.version !== version) {
         version = r.version;
+        setMeta(loadMeta());
         if (!pausedRef.current || r.version > 1) R.saveRun(r);
         redraw();
       }
@@ -96,7 +101,7 @@ export default function App() {
   };
   const startNew = () => {
     R.clearSave();
-    start(R.newRun());
+    start(R.newRun(Math.random, meta.nodes));
   };
   const toTitle = () => {
     R.saveRun(runRef.current);
@@ -109,6 +114,21 @@ export default function App() {
     if (R.startFight(runRef.current)) setSacrificing(false);
     redraw();
   }, []);
+  /** Lights a star-tree node for good; the run in progress feels it right away. */
+  const light = (id: StarId) => {
+    const next = unlock(meta, id);
+    if (next === meta) return;
+    saveMeta(next);
+    setMeta(next);
+    sound.merge(3);
+    // On the title screen `run` is only a backdrop: touch the saved run instead, never overwrite it.
+    const target = screen === 'title' ? saved : run;
+    if (!target) return;
+    target.stars = next.nodes;
+    if (id === 'heart' && target.hearts > 0) target.hearts++;
+    if (target === run) run.version++;
+    else R.saveRun(target);
+  };
   const cycleSpeed = () => {
     run.speed = run.speed === 3 ? 1 : ((run.speed + 1) as 2 | 3);
     redraw();
@@ -129,6 +149,7 @@ export default function App() {
       } else if (e.code === 'KeyA') R.autoLaunch(r);
       else if (e.code === 'KeyF') setFullPower((v) => !v);
       else if (e.code === 'KeyS' && r.mode === 'prep') setPanel('shop');
+      else if (e.code === 'KeyT' && r.mode === 'prep') setPanel('trainer');
       else if (e.code === 'Escape') setSacrificing(false);
     };
     window.addEventListener('keydown', onKey);
@@ -194,7 +215,7 @@ export default function App() {
   const pendingOrbs = run.queue.length;
   const fightLabel = run.spin || run.table.moving ? '대기…' : pendingOrbs ? `오브 ${pendingOrbs}개 남음` : '전투!';
   const inBattle = run.mode === 'battle';
-  const npc = (k: 'shop' | 'scout') => ({ left: NPC_POS[k].x * 2 - 34, top: 112 + NPC_POS[k].y * 1.62 - 58 });
+  const npc = (k: keyof typeof NPC_POS) => ({ left: NPC_POS[k].x * 2 - 34, top: 112 + NPC_POS[k].y * 1.62 - 58 });
 
   return (
     <div className="viewport">
@@ -207,11 +228,16 @@ export default function App() {
             sound.muted = !muted;
             setMuted(!muted);
           }}
+          stars={meta.stars}
+          onStars={() => setPanel('stars')}
           onCodex={() => setPanel('codex')}
           onMenu={() => setPanel('menu')}
         />
         {run.mode === 'prep' && (
           <>
+            <button className={`npc ${R.anyPromotion(run) ? 'hot' : ''}`} style={npc('trainer')} onClick={() => setPanel('trainer')}>
+              {R.anyPromotion(run) ? '전직 가능!' : '전직'} <kbd>T</kbd>
+            </button>
             <button className="npc" style={npc('shop')} onClick={() => setPanel('shop')}>
               상점 <kbd>S</kbd>
             </button>
@@ -244,7 +270,7 @@ export default function App() {
                 </>
               )}
             </button>
-            <small className="under">{full ? '합체하거나 희생으로 자리를 비우세요' : `Space · 다음 ${cost + 30}골드`}</small>
+            <small className="under">{full ? '합체·전직·희생으로 자리를 비우세요' : `Space · 다음 ${cost + 30}골드`}</small>
           </div>
 
           <div className="mid">
@@ -308,10 +334,12 @@ export default function App() {
                 onPick={(id) => R.pickTrait(run, id)}
               />
             )}
-            {run.hackOffer && run.mode === 'prep' && <HackModal offer={run.hackOffer} onPick={(id) => R.pickHack(run, id)} />}
+            {run.hackOffer && run.mode === 'prep' && <HackModal offer={run.hackOffer} start={run.wave === 1} onPick={(id) => R.pickHack(run, id)} />}
             {(run.mode === 'gameover' || run.mode === 'victory') && (
               <EndModal
                 run={run}
+                meta={meta}
+                onStars={() => setPanel('stars')}
                 onNew={startNew}
                 onEndless={() => {
                   R.continueEndless(run);
@@ -322,17 +350,27 @@ export default function App() {
           </>
         )}
         {screen === 'title' && (
-          <TitleScreen saved={saved} onContinue={() => saved && start(saved)} onNew={startNew} onCodex={() => setPanel('codex')} />
+          <TitleScreen
+            saved={saved}
+            meta={meta}
+            onContinue={() => saved && start(saved)}
+            onNew={startNew}
+            onStars={() => setPanel('stars')}
+            onCodex={() => setPanel('codex')}
+          />
         )}
         {panel === 'shop' && (
           <ShopModal
             run={run}
             onBuy={(id) => R.buyCharm(run, id) && redraw()}
+            onUpgrade={(id) => R.upgradeCharm(run, id) && redraw()}
             onSell={(id) => R.sellCharm(run, id) && redraw()}
             onReroll={() => R.rerollShop(run) && redraw()}
             onClose={() => setPanel(null)}
           />
         )}
+        {panel === 'trainer' && <PromoteModal run={run} onPromote={(id) => R.promote(run, id) && setPanel(null)} onClose={() => setPanel(null)} />}
+        {panel === 'stars' && <StarTree meta={meta} onUnlock={light} onClose={() => setPanel(null)} />}
         {panel === 'scout' && <ScoutModal run={run} onClose={() => setPanel(null)} />}
         {panel === 'patterns' && <PatternsModal onClose={() => setPanel(null)} />}
         {panel === 'codex' && <CodexModal onClose={() => setPanel(null)} />}

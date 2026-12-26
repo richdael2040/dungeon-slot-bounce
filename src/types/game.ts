@@ -36,6 +36,50 @@ export interface HeroClassDef {
   slotWeight: number;
 }
 
+/** Jobs reached by combining two different classes at the trainer. */
+export type AdvancedId =
+  | 'eldritch_knight'
+  | 'crusader'
+  | 'arcane_archer'
+  | 'shadow_dancer'
+  | 'arcane_trickster'
+  | 'champion'
+  | 'zealot'
+  | 'sword_dancer'
+  | 'oracle'
+  | 'mystic';
+
+export interface AdvancedDef {
+  id: AdvancedId;
+  nameKo: string;
+  main: HeroClassId;
+  partner: HeroClassId;
+  color: string;
+  traits: [TraitId, TraitId];
+  swap: Record<string, string>;
+}
+
+/** Nodes of the permanent star tree. */
+export type StarId =
+  | 'atk1' | 'atk2' | 'atk3' | 'hp1' | 'hp2' | 'hp3' | 'noble' | 'mentor'
+  | 'card4' | 'cardrare'
+  | 'purse' | 'recruit' | 'cheap' | 'luck' | 'rainbow'
+  | 'padplus' | 'coins' | 'room1' | 'room2' | 'legacy'
+  | 'sale' | 'stock4' | 'gift' | 'smith'
+  | 'hack4' | 'hack0'
+  | 'heart' | 'comfort' | 'mend';
+
+export interface StarDef {
+  id: StarId;
+  cat: 'hero' | 'card' | 'summon' | 'table' | 'hack' | 'shop' | 'util';
+  nameKo: string;
+  descKo: string;
+  cost: number;
+  req: StarId | null;
+  col: number;
+  row: number;
+}
+
 export interface GridCoord {
   row: number;
   col: number;
@@ -146,7 +190,8 @@ export interface CharmDef {
   nameKo: string;
   rarity: Rarity;
   cost: number;
-  descKo: string;
+  /** Effect text at charm level `n`. */
+  desc: (n: number) => string;
 }
 
 /** The additive numbers an orb carries. Merging two orbs simply sums them. */
@@ -164,6 +209,8 @@ export interface Hero extends HeroStats {
   classId: HeroClassId;
   level: number;
   grade: HeroGrade;
+  /** Set once the hero has gone through a promotion recipe. */
+  adv?: AdvancedId;
   /** ATK the orb was born with: atk - birthAtk is the "+N" shown on the field. */
   birthAtk: number;
   blessings: number;
@@ -274,6 +321,7 @@ export interface MergeSummary {
 export interface PendingMerge {
   heroId: string;
   classId: HeroClassId;
+  adv?: AdvancedId;
   prevLevel: number;
   newLevel: number;
   gradeA: HeroGrade;
@@ -286,6 +334,7 @@ export interface PendingMerge {
 export interface ReportEntry {
   heroId: string;
   classId: HeroClassId;
+  adv?: AdvancedId;
   level: number;
   grade: HeroGrade;
   bonusAtk: number;

@@ -2,6 +2,7 @@ import { combatStats, HERO_CLASSES, heroName } from '../data/classes';
 import { nextUid } from '../data/patterns';
 import { ENEMIES, enemyFormation, enemyScale, getWaveDef } from '../data/waves';
 import {
+  AdvancedId,
   CharmId,
   EnemyTypeId,
   HackId,
@@ -10,6 +11,7 @@ import {
   HeroGrade,
   ReportEntry,
   Rng,
+  StarId,
   TraitId,
 } from '../types/game';
 import { sound } from './audio';
@@ -24,6 +26,7 @@ export interface Unit {
   classId?: HeroClassId;
   enemyId?: EnemyTypeId;
   heroId?: string;
+  adv?: AdvancedId;
   level: number;
   grade: HeroGrade;
   bonusAtk: number;
@@ -201,16 +204,17 @@ export function heroFormation(heroes: Hero[]): Map<string, { x: number; y: numbe
   return out;
 }
 
-export function createBattle(heroes: Hero[], wave: number, charms: CharmId[], hacks: HackId[], bossCut = 0): Battle {
+export function createBattle(heroes: Hero[], wave: number, charms: CharmId[], hacks: HackId[], bossCut = 0, stars: StarId[] = []): Battle {
   const pos = heroFormation(heroes);
   const units: Unit[] = heroes.map((h) => {
-    const s = combatStats(h, charms, hacks);
+    const s = combatStats(h, charms, hacks, stars);
     const p = pos.get(h.id)!;
     const sentinels = h.traits.filter((t) => t === 'sentinel_shield').length;
     return blankUnit({
       side: 'hero',
       classId: h.classId,
       heroId: h.id,
+      adv: h.adv,
       level: h.level,
       grade: h.grade,
       bonusAtk: h.atk - h.birthAtk,
@@ -300,6 +304,7 @@ export function battleEntries(b: Battle): ReportEntry[] {
     .map((u) => ({
       heroId: u.heroId!,
       classId: u.classId!,
+      adv: u.adv,
       level: u.level,
       grade: u.grade,
       bonusAtk: u.bonusAtk,
@@ -496,6 +501,11 @@ function stepUnit(b: Battle, u: Unit, foes: Unit[], dt: number, charms: CharmId[
 
 const has = (u: Unit, t: TraitId) => u.traits.includes(t);
 const stacks = (u: Unit, t: TraitId) => u.traits.filter((x) => x === t).length;
+
+/** Charm lists repeat an id once per level. */
+const lv = (charms: CharmId[], id: CharmId) => charms.filter((c) => c === id).length;
+/** Advanced jobs cast 1.5x stronger skills. */
+const advSkill = (u: Unit) => (u.adv ? 1.5 : 1);
 
 function power(u: Unit): number {
   let p = u.atk + u.bloodlust;
@@ -718,7 +728,7 @@ function hurt(b: Battle, u: Unit, amount: number, by: Unit | null, crit: boolean
 
   if (u.side === 'hero' && charms.includes('periapt_of_revival') && !u.revived) {
     u.revived = true;
-    u.hp = u.maxHp * 0.5;
+    u.hp = u.maxHp * Math.min(1, 0.25 + 0.25 * lv(charms, 'periapt_of_revival'));
     ring(b, u.x, u.y, '#ffe9a8', 40);
     floatText(b, u.x, u.y - 24, '부활!', '#ffe9a8', 1.6);
     sound.heal();
@@ -729,7 +739,7 @@ function hurt(b: Battle, u: Unit, amount: number, by: Unit | null, crit: boolean
   burst(b, u.x, u.y - 6, u.side === 'enemy' ? ENEMIES[u.enemyId!].color : '#c9c6d8', u.boss ? 40 : 12, u.boss ? 150 : 70);
   if (u.side === 'enemy') {
     b.killed++;
-    b.gold += Math.max(1, Math.round(ENEMIES[u.enemyId!].gold * (charms.includes('crown_of_greed') ? 1.35 : 1)));
+    b.gold += Math.max(1, Math.round(ENEMIES[u.enemyId!].gold * (1 + 0.35 * lv(charms, 'crown_of_greed'))));
     if (u.boss) {
       b.shake = 12;
       ring(b, u.x, u.y - 10, '#ffd23f', 90, 0.7);
@@ -755,7 +765,7 @@ function shout(b: Battle, u: Unit, text: string, color: string) {
 
 function castSkill(b: Battle, u: Unit, foes: Unit[], charms: CharmId[], rng: Rng) {
   const def = HERO_CLASSES[u.classId!];
-  const p = power(u);
+  const p = power(u) * advSkill(u);
   u.swing = 1;
   shout(b, u, def.skillKo, def.color);
   if (has(u, 'arcane_echo')) u.mana = 0.45 * stacks(u, 'arcane_echo');
@@ -805,7 +815,7 @@ function castSkill(b: Battle, u: Unit, foes: Unit[], charms: CharmId[], rng: Rng
     case 'bard':
       ring(b, u.x, u.y, '#ffb3d9', 100, 0.6);
       sound.heroBump(6);
-      for (const a of party) a.inspire = Math.max(a.inspire, 5);
+      for (const a of party) a.inspire = Math.max(a.inspire, 5 * advSkill(u));
       break;
     case 'dragon':
       b.shake = Math.max(b.shake, 5);
@@ -826,7 +836,7 @@ function volleyHit(b: Battle, u: Unit, foes: Unit[], charms: CharmId[], rng: Rng
   if (!live.length) return;
   u.swing = 1;
   const crit = rng() < u.crit;
-  const dmg = power(u) * (crit ? u.critMult : 1);
+  const dmg = power(u) * advSkill(u) * (crit ? u.critMult : 1);
   if (u.classId === 'ranger') {
     const near = live.filter((f) => dist(f, u) < u.range + 40);
     const target = near[Math.floor(rng() * near.length)] ?? nearest(u, live)!;
@@ -914,20 +924,21 @@ function partyItems(b: Battle, dt: number, charms: CharmId[], rng: Rng) {
   if (charms.includes('necklace_of_fireballs') && (b.timers.fireball -= dt) <= 0) {
     b.timers.fireball = 4;
     const c = densest(foes, 30)!;
-    b.meteors.push({ x: c.x, y: c.y, t: 0.5, dmg: base * 1.5, aoe: 32, from: null, crit: false });
+    b.meteors.push({ x: c.x, y: c.y, t: 0.5, dmg: base * 1.5 * lv(charms, 'necklace_of_fireballs'), aoe: 32, from: null, crit: false });
   }
   if (charms.includes('wand_of_lightning') && (b.timers.bolt -= dt) <= 0) {
     b.timers.bolt = 5;
-    for (const e of [...foes].sort((p, q) => q.hp - p.hp).slice(0, 3)) {
+    const n = lv(charms, 'wand_of_lightning');
+    for (const e of [...foes].sort((p, q) => q.hp - p.hp).slice(0, 2 + n)) {
       b.beams.push({ pts: [[e.x + 14, e.y - 120], [e.x - 6, e.y - 60], [e.x + 5, e.y - 34], [e.x, e.y - 6]], color: '#8be9ff', life: 0, maxLife: 0.3 });
-      hurt(b, e, base * 1.6, null, true, charms);
+      hurt(b, e, base * 1.6 * n, null, true, charms);
     }
     sound.attackLightning();
   }
   if (charms.includes('scroll_of_frost') && (b.timers.frost -= dt) <= 0) {
     b.timers.frost = 6;
     for (const e of foes) {
-      e.slow = Math.max(e.slow, 2.5);
+      e.slow = Math.max(e.slow, 1.5 + lv(charms, 'scroll_of_frost'));
       burst(b, e.x, e.y - 8, '#c9f3ff', 5, 30, 'star');
     }
   }
@@ -957,4 +968,4 @@ function separate(units: Unit[]) {
   }
 }
 
-export const unitName = (u: Unit) => (u.classId ? heroName(u.classId, u.level) : ENEMIES[u.enemyId!].nameKo);
+export const unitName = (u: Unit) => (u.classId ? heroName(u.classId, u.level, u.adv) : ENEMIES[u.enemyId!].nameKo);

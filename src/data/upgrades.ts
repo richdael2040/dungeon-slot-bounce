@@ -39,18 +39,19 @@ export const TRAITS = Object.fromEntries([
   T('bloodlust', '피의 갈증', '처치 시', 'epic', '처치할 때마다 공격력 영구 +1 (레벨당)'),
 ]) as Record<TraitId, TraitDef>;
 
-export function rollTraits(owned: TraitId[], n = 3, rng: Rng = Math.random): TraitDef[] {
+export function rollTraits(owned: TraitId[], n = 3, rng: Rng = Math.random, commonWeight = RARITY.common.weight): TraitDef[] {
   const pool = Object.values(TRAITS).filter((t) => owned.filter((o) => o === t.id).length < 2);
-  return weightedSample(pool, n, rng);
+  return weightedSample(pool, n, rng, commonWeight);
 }
 
-export function weightedSample<X extends { rarity: Rarity }>(source: X[], n: number, rng: Rng): X[] {
+export function weightedSample<X extends { rarity: Rarity }>(source: X[], n: number, rng: Rng, commonWeight = RARITY.common.weight): X[] {
+  const weight = (x: X) => (x.rarity === 'common' ? commonWeight : RARITY[x.rarity].weight);
   const pool = [...source];
   const out: X[] = [];
   while (out.length < n && pool.length) {
-    let r = rng() * pool.reduce((s, x) => s + RARITY[x.rarity].weight, 0);
+    let r = rng() * pool.reduce((s, x) => s + weight(x), 0);
     let i = 0;
-    while (i < pool.length - 1 && (r -= RARITY[pool[i].rarity].weight) > 0) i++;
+    while (i < pool.length - 1 && (r -= weight(pool[i])) > 0) i++;
     out.push(pool.splice(i, 1)[0]);
   }
   return out;
@@ -78,27 +79,28 @@ export const HACKS = Object.fromEntries([
 
 export const MAX_HACKS = 5;
 
-const C = (id: CharmId, nameKo: string, rarity: Rarity, cost: number, descKo: string): [CharmId, CharmDef] => [
+const C = (id: CharmId, nameKo: string, rarity: Rarity, cost: number, desc: CharmDef['desc']): [CharmId, CharmDef] => [
   id,
-  { id, nameKo, rarity, cost, descKo },
+  { id, nameKo, rarity, cost, desc },
 ];
 
 export const CHARMS = Object.fromEntries([
-  C('bag_of_holding', '무한의 가방', 'common', 60, '전장 자리 +2, 웨이브 승리 때 20골드 추가.'),
-  C('stone_of_good_luck', '행운의 돌', 'common', 60, '모든 용사 치명타 +12%.'),
-  C('cloak_of_protection', '보호의 망토', 'common', 65, '모든 용사가 받는 피해 -15%.'),
-  C('ring_of_vampirism', '흡혈의 반지', 'rare', 80, '모든 용사가 입힌 피해의 8%를 회복.'),
-  C('belt_of_giant_strength', '거인의 허리띠', 'rare', 90, '근접 용사 공격력 +35%.'),
-  C('boots_of_haste', '신속의 장화', 'rare', 85, '모든 용사 공격 속도 +20%.'),
-  C('wand_of_lightning', '번개 막대', 'rare', 90, '5초마다 체력이 높은 적 3명에게 낙뢰.'),
-  C('scroll_of_frost', '서리 폭풍 주문서', 'rare', 75, '6초마다 모든 적을 2.5초 동안 느리게.'),
-  C('d20_amulet', 'd20 목걸이', 'rare', 80, '모든 용사 치명타 피해 +40%.'),
-  C('crown_of_greed', '탐욕의 왕관', 'rare', 70, '당구판 동전 +2개, 처치 골드 +35%.'),
-  C('necklace_of_fireballs', '화염구 목걸이', 'epic', 110, '4초마다 적 무리에 화염구.'),
-  C('bards_golden_lute', '황금 류트', 'epic', 110, '부딪힐 때 나눠 주는 특기가 2배.'),
-  C('dragon_scale_talisman', '용비늘 부적', 'epic', 115, '공격력 +15%, 받는 피해 -8%.'),
-  C('periapt_of_revival', '부활의 목걸이', 'epic', 120, '용사가 처음 쓰러지면 체력 50%로 부활.'),
+  C('bag_of_holding', '무한의 가방', 'common', 60, (n) => `용사 자리 +${n + 1}, 웨이브 승리 때 ${20 * n}골드 추가.`),
+  C('stone_of_good_luck', '행운의 돌', 'common', 60, (n) => `모든 용사 치명타 +${12 * n}%.`),
+  C('cloak_of_protection', '보호의 망토', 'common', 65, (n) => `모든 용사가 받는 피해 -${15 * n}%.`),
+  C('ring_of_vampirism', '흡혈의 반지', 'rare', 80, (n) => `모든 용사가 입힌 피해의 ${8 * n}%를 회복.`),
+  C('belt_of_giant_strength', '거인의 허리띠', 'rare', 90, (n) => `근접 용사 공격력 +${35 * n}%.`),
+  C('boots_of_haste', '신속의 장화', 'rare', 85, (n) => `모든 용사 공격 속도 +${20 * n}%.`),
+  C('wand_of_lightning', '번개 막대', 'rare', 90, (n) => `5초마다 체력이 높은 적 ${2 + n}명에게 낙뢰${n > 1 ? ` (피해 ${n}배)` : ''}.`),
+  C('scroll_of_frost', '서리 폭풍 주문서', 'rare', 75, (n) => `6초마다 모든 적을 ${1.5 + n}초 동안 느리게.`),
+  C('d20_amulet', 'd20 목걸이', 'rare', 80, (n) => `모든 용사 치명타 피해 +${40 * n}%.`),
+  C('crown_of_greed', '탐욕의 왕관', 'rare', 70, (n) => `당구판 동전 +${2 * n}개, 처치 골드 +${35 * n}%.`),
+  C('necklace_of_fireballs', '화염구 목걸이', 'epic', 110, (n) => `4초마다 적 무리에 화염구${n > 1 ? ` (피해 ${n}배)` : ''}.`),
+  C('bards_golden_lute', '황금 류트', 'epic', 110, (n) => `부딪힐 때 나눠 주는 특기가 ${n + 1}배.`),
+  C('dragon_scale_talisman', '용비늘 부적', 'epic', 115, (n) => `공격력 +${15 * n}%, 받는 피해 -${8 * n}%.`),
+  C('periapt_of_revival', '부활의 목걸이', 'epic', 120, (n) => `용사가 처음 쓰러지면 체력 ${Math.min(100, 25 + 25 * n)}%로 부활.`),
 ]) as Record<CharmId, CharmDef>;
 
 export const MAX_CHARMS = 6;
-export const sellPrice = (id: CharmId) => Math.floor(CHARMS[id].cost / 2);
+export const MAX_CHARM_LV = 3;
+export const sellPrice = (id: CharmId, lv = 1) => Math.floor((CHARMS[id].cost * lv) / 2);

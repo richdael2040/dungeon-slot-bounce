@@ -1,4 +1,6 @@
+import { ADVANCED } from './advanced';
 import {
+  AdvancedId,
   CharmId,
   HackId,
   Hero,
@@ -7,6 +9,7 @@ import {
   HeroGrade,
   HeroStats,
   Rng,
+  StarId,
 } from '../types/game';
 
 export const HERO_GRADES: Record<HeroGrade, { nameKo: string; color: string; mult: number; weight: number }> = {
@@ -208,7 +211,8 @@ export const CORE_CLASSES: HeroClassId[] = [
 
 export const ALL_SYMBOLS: HeroClassId[] = [...CORE_CLASSES, 'dragon'];
 
-export function heroName(classId: HeroClassId, level: number): string {
+export function heroName(classId: HeroClassId, level: number, adv?: AdvancedId): string {
+  if (adv) return ADVANCED[adv].nameKo;
   const def = HERO_CLASSES[classId];
   return level >= 3 ? def.promotedNameKo : def.nameKo;
 }
@@ -273,10 +277,12 @@ export interface CombatStats {
 const count = <T>(list: T[], id: T) => list.filter((x) => x === id).length;
 
 /** Resolves an orb + traits + party-wide items into the numbers used on the battlefield. */
-export function combatStats(hero: Hero, charms: CharmId[], hacks: HackId[]): CombatStats {
+/** `charms` repeats an id once per charm level, so a Lv.3 belt counts three times. */
+export function combatStats(hero: Hero, charms: CharmId[], hacks: HackId[], stars: StarId[] = []): CombatStats {
   const def = HERO_CLASSES[hero.classId];
   const t = (id: Hero['traits'][number]) => count(hero.traits, id);
-  const has = (id: CharmId) => (charms.includes(id) ? 1 : 0);
+  const has = (id: CharmId) => count(charms, id);
+  const star = (id: StarId, v: number) => (stars.includes(id) ? v : 0);
   const melee = def.attackType === 'melee';
 
   const atkPct =
@@ -302,10 +308,12 @@ export function combatStats(hero: Hero, charms: CharmId[], hacks: HackId[]): Com
     (hacks.includes('expanded_crit_18') ? 0.1 : 0);
   const bless = 1 + hero.blessings * 0.2;
   const promo = hero.level >= 3 ? 1.15 : 1;
+  const starAtk = 1 + star('atk1', 0.1) + star('atk2', 0.1) + star('atk3', 0.15);
+  const starHp = 1 + star('hp1', 0.1) + star('hp2', 0.15) + star('hp3', 0.2);
 
   return {
-    maxHp: Math.round(hero.hp * (1 + hpPct) * bless * promo),
-    atk: hero.atk * (1 + atkPct) * hero.ringMult * bless * promo,
+    maxHp: Math.round(hero.hp * (1 + hpPct) * bless * promo * starHp),
+    atk: hero.atk * (1 + atkPct) * hero.ringMult * bless * promo * starAtk,
     atkSpd: Math.min(5, def.atkSpd * (1 + spdPct)),
     crit: Math.min(1, crit),
     // crit chance past 100% spills into crit damage
@@ -316,7 +324,7 @@ export function combatStats(hero: Hero, charms: CharmId[], hacks: HackId[]): Com
     manaRate: 1 + hero.mana,
     vamp: Math.min(0.5, 0.12 * t('vampiric_fangs') + 0.08 * has('ring_of_vampirism')),
     dr: Math.min(
-      0.6,
+      0.65,
       0.12 * t('iron_will') +
         0.08 * t('sentinel_shield') +
         0.15 * has('cloak_of_protection') +

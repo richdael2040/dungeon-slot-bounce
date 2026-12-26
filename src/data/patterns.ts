@@ -9,6 +9,7 @@ import {
   Rng,
   SlotSymbol,
   SpinResult,
+  StarId,
 } from '../types/game';
 
 export const ROWS = 3;
@@ -58,13 +59,14 @@ export function patternLevels(len: number): number[] {
   return len >= 5 ? [3] : len === 4 ? [1, 2] : [1];
 }
 
-export function symbolWeights(hacks: HackId[]): Record<SlotSymbol, number> {
+export function symbolWeights(hacks: HackId[], stars: StarId[] = []): Record<SlotSymbol, number> {
   const w = Object.fromEntries(ALL_SYMBOLS.map((s) => [s, HERO_CLASSES[s].slotWeight])) as Record<SlotSymbol, number>;
   if (hacks.includes('loaded_dice_fighter')) w.fighter *= 2;
   if (hacks.includes('loaded_dice_wizard')) w.wizard *= 2;
   if (hacks.includes('loaded_dice_ranger')) w.ranger *= 2;
   if (hacks.includes('loaded_dice_rogue')) w.rogue *= 2;
   if (hacks.includes('dragon_magnet')) w.dragon *= 2;
+  if (stars.includes('rainbow')) w.dragon *= 1.5;
   return w;
 }
 
@@ -77,8 +79,8 @@ function pick(weights: Record<SlotSymbol, number>, pool: HeroClassId[], rng: Rng
   return pool[pool.length - 1];
 }
 
-export function rollGrid(hacks: HackId[], rng: Rng = Math.random): SlotSymbol[][] {
-  const w = symbolWeights(hacks);
+export function rollGrid(hacks: HackId[], rng: Rng = Math.random, stars: StarId[] = []): SlotSymbol[][] {
+  const w = symbolWeights(hacks, stars);
   return Array.from({ length: ROWS }, () => Array.from({ length: COLS }, () => pick(w, ALL_SYMBOLS, rng)));
 }
 
@@ -109,17 +111,18 @@ export function evaluateGrid(grid: SlotSymbol[][]): PatternMatch[] {
 
 export const MAX_ORBS_PER_SPIN = 5;
 
-export function spinSlot(hacks: HackId[], rng: Rng = Math.random): SpinResult {
-  const grid = rollGrid(hacks, rng);
+export function spinSlot(hacks: HackId[], rng: Rng = Math.random, stars: StarId[] = []): SpinResult {
+  const grid = rollGrid(hacks, rng, stars);
+  const floor = stars.includes('noble') ? 'regular' : 'apprentice';
   const matches = evaluateGrid(grid);
   const orbs: QueuedOrb[] = [];
-  const add = (classId: HeroClassId, level: number, grade = rollHeroGrade(rng)) =>
+  const add = (classId: HeroClassId, level: number, grade = rollHeroGrade(rng, floor)) =>
     orbs.push({ id: nextUid('orb'), classId, level, grade });
 
   for (const m of matches) {
     for (const lv of m.levels) {
       if (orbs.length >= MAX_ORBS_PER_SPIN) break;
-      add(m.symbol, lv, m.symbol === 'dragon' ? 'legendary' : rollHeroGrade(rng));
+      add(m.symbol, lv, m.symbol === 'dragon' ? 'legendary' : rollHeroGrade(rng, floor));
     }
   }
 
@@ -127,7 +130,7 @@ export function spinSlot(hacks: HackId[], rng: Rng = Math.random): SpinResult {
   let captionKo: string;
   if (matches.length === 0) {
     // No pattern: the DM rolls a d20 and sends one reinforcement.
-    pityRoll = 1 + Math.floor(rng() * 20);
+    pityRoll = Math.min(20, 1 + Math.floor(rng() * 20) + (stars.includes('luck') ? 3 : 0));
     const crit = pityRoll >= (hacks.includes('expanded_crit_18') ? 18 : 20);
     if (crit) {
       add('dragon', 1, 'legendary');
@@ -135,7 +138,7 @@ export function spinSlot(hacks: HackId[], rng: Rng = Math.random): SpinResult {
     } else {
       const c = pick(symbolWeights(hacks), CORE_CLASSES, rng);
       if (pityRoll >= 15) add(c, 2);
-      else add(c, 1, pityRoll >= 10 ? rollHeroGrade(rng, 'regular') : 'apprentice');
+      else add(c, 1, pityRoll >= 10 ? rollHeroGrade(rng, 'regular') : floor);
       captionKo = `패턴 없음 · d20 ${pityRoll} → ${heroName(c, 1)} Lv.${orbs[0].level}`;
     }
   } else {

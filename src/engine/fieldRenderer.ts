@@ -10,7 +10,7 @@ export const FIELD_H = 600;
 export const PREP_H = 276;
 
 /** Spots (field units) the clickable camp NPCs stand on. */
-export const NPC_POS = { shop: { x: 30, y: 58 }, scout: { x: 290, y: 30 } };
+export const NPC_POS = { trainer: { x: 30, y: 14 }, shop: { x: 30, y: 66 }, scout: { x: 290, y: 30 } };
 
 export interface Camera {
   x: number; // left edge, field units
@@ -171,7 +171,7 @@ type Pos = (v: number) => number;
 function drawCamp(ctx: CanvasRenderingContext2D, run: Run, cam: Camera, sx: Pos, sy: Pos, time: number) {
   const s = cam.s;
   const items: { y: number; draw: () => void }[] = [];
-  const npc = (key: 'shop' | 'scout') => {
+  const npc = (key: keyof typeof NPC_POS) => {
     const p = NPC_POS[key];
     items.push({
       y: p.y,
@@ -181,6 +181,7 @@ function drawCamp(ctx: CanvasRenderingContext2D, run: Run, cam: Camera, sx: Pos,
       },
     });
   };
+  npc('trainer');
   npc('shop');
   npc('scout');
 
@@ -202,7 +203,7 @@ function drawCamp(ctx: CanvasRenderingContext2D, run: Run, cam: Camera, sx: Pos,
           ctx.globalAlpha = 1;
         }
         drawSprite(ctx, HERO_SPRITES[h.classId], x, y - fly - bob, s, {
-          ...heroSpriteOpts(h.classId, h.level),
+          ...heroSpriteOpts(h.classId, h.level, h.adv),
           tint: h.flash > 0.5 ? 'white' : undefined,
         });
       },
@@ -348,7 +349,7 @@ function drawUnit(ctx: CanvasRenderingContext2D, u: Unit, s: number, x: number, 
   if (!u.alive) {
     // topple over and fade
     const t = Math.min(1, u.deadT / 0.7);
-    drawSprite(ctx, spr, x, y, s, { flip: !hero, tint: 'shadow', ...(hero ? heroSpriteOpts(u.classId!, u.level) : {}) }, 1 - t, -dir * t * 1.5);
+    drawSprite(ctx, spr, x, y, s, { flip: !hero, tint: 'shadow', ...(hero ? heroSpriteOpts(u.classId!, u.level, u.adv) : {}) }, 1 - t, -dir * t * 1.5);
     return;
   }
   shadow(ctx, x, y, u.r * 1.15 * s);
@@ -371,7 +372,7 @@ function drawUnit(ctx: CanvasRenderingContext2D, u: Unit, s: number, x: number, 
     x + lunge,
     y - hop - lift,
     s,
-    { flip: !hero, tint, step: step as 0 | 1 | 2, ...(hero ? heroSpriteOpts(u.classId!, u.level) : {}) },
+    { flip: !hero, tint, step: step as 0 | 1 | 2, ...(hero ? heroSpriteOpts(u.classId!, u.level, u.adv) : {}) },
     1,
     u.stun > 0 ? Math.sin(time * 26) * 0.06 : u.swing * 0.14 * dir
   );

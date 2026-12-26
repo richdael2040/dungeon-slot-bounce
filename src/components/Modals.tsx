@@ -1,11 +1,13 @@
 import React, { useEffect } from 'react';
 import { ALL_SYMBOLS, HERO_CLASSES, HERO_GRADES, heroName } from '../data/classes';
 import { PATTERNS, patternLevels } from '../data/patterns';
+import { STAR_LIST } from '../data/stars';
 import { CHARMS, HACKS, MAX_CHARMS, RARITY, sellPrice } from '../data/upgrades';
 import { ENDLESS_REGION, ENEMIES, getRegion, getWaveDef, REGIONS } from '../data/waves';
 import { fmt } from '../engine/battle';
 import { CHARM_ICONS, ENEMY_SPRITES, HACK_ICONS, NPC_SPRITES, WILD_SPRITE } from '../engine/pixelSprites';
-import { bestWave, rerollCost, Run } from '../engine/run';
+import { bestWave, Meta } from '../engine/meta';
+import { charmLevel, charmPrice, maxCharmLevel, rerollCost, Run, upgradePrice } from '../engine/run';
 import { CharmId, HackId, HeroStats, PendingMerge, Rarity, TraitId } from '../types/game';
 import { HeroSprite, Sprite } from './Sprite';
 
@@ -90,10 +92,10 @@ export const MergeModal: React.FC<{ merge: PendingMerge; more: number; owned: Tr
   const Orb = ({ level, grade, big }: { level: number; grade: PendingMerge['grade']; big?: boolean }) => (
     <div className={`m-orb ${big ? 'big' : ''}`}>
       <span style={{ borderColor: HERO_GRADES[grade].color }}>
-        <HeroSprite classId={m.classId} level={level} scale={big ? 4 : 3} head />
+        <HeroSprite classId={m.classId} level={level} adv={big ? m.adv : undefined} scale={big ? 4 : 3} head />
       </span>
       <b>
-        {heroName(m.classId, level)} Lv.{level}
+        {heroName(m.classId, level, big ? m.adv : undefined)} Lv.{level}
       </b>
     </div>
   );
@@ -127,13 +129,13 @@ export const MergeModal: React.FC<{ merge: PendingMerge; more: number; owned: Tr
             ))}
           </div>
         )}
-        {m.newLevel === 3 && <p className="promo">{HERO_CLASSES[m.classId].promotedNameKo}(으)로 승급! 체력과 공격력 +15%</p>}
+        {m.newLevel === 3 && !m.adv && <p className="promo">{HERO_CLASSES[m.classId].promotedNameKo}(으)로 승급! 체력과 공격력 +15%</p>}
         <div className="cards">
           {m.options.map((t) => (
             <Card
               key={t.id}
               rarity={t.rarity}
-              art={<HeroSprite classId={m.classId} level={m.newLevel} scale={5} head />}
+              art={<HeroSprite classId={m.classId} level={m.newLevel} adv={m.adv} scale={5} head />}
               name={t.nameKo}
               tag={t.triggerKo}
               desc={t.descKo}
@@ -142,18 +144,18 @@ export const MergeModal: React.FC<{ merge: PendingMerge; more: number; owned: Tr
             />
           ))}
         </div>
-        <p className="hint">특성 1개를 고르세요 · 클릭 또는 1·2·3{more > 0 && ` · 합체 ${more}개 더 남음`}</p>
+        <p className="hint">특성 1개를 고르세요 · 클릭 또는 숫자 키{more > 0 && ` · 합체 ${more}개 더 남음`}</p>
       </div>
     </div>
   );
 };
 
-export const HackModal: React.FC<{ offer: HackId[]; onPick: (id: HackId) => void }> = ({ offer, onPick }) => {
+export const HackModal: React.FC<{ offer: HackId[]; start?: boolean; onPick: (id: HackId) => void }> = ({ offer, start, onPick }) => {
   useNumberKeys(offer.length, (i) => onPick(offer[i]));
   return (
     <div className="backdrop deep">
       <div className="merge">
-        <h2 className="big-title">보스 처치! 해킹 1개를 고르세요</h2>
+        <h2 className="big-title">{start ? '해킹 1개를 갖고 출발합니다' : '보스 처치! 해킹 1개를 고르세요'}</h2>
         <p className="hint">슬롯과 당구판의 규칙이 바뀝니다. 이번 판 내내 유지됩니다.</p>
         <div className="cards">
           {offer.map((id) => (
@@ -175,11 +177,13 @@ export const HackModal: React.FC<{ offer: HackId[]; onPick: (id: HackId) => void
 export const ShopModal: React.FC<{
   run: Run;
   onBuy: (id: CharmId) => void;
+  onUpgrade: (id: CharmId) => void;
   onSell: (id: CharmId) => void;
   onReroll: () => void;
   onClose: () => void;
-}> = ({ run, onBuy, onSell, onReroll, onClose }) => {
+}> = ({ run, onBuy, onUpgrade, onSell, onReroll, onClose }) => {
   const full = run.charms.length >= MAX_CHARMS;
+  const top = maxCharmLevel(run);
   return (
     <Modal onClose={onClose} title="떠돌이 상인" wide>
       <div className="shop">
@@ -202,10 +206,10 @@ export const ShopModal: React.FC<{
                   <h4>
                     {c.nameKo} <small>{RARITY[c.rarity].nameKo}</small>
                   </h4>
-                  <p>{c.descKo}</p>
+                  <p>{c.desc(1)}</p>
                 </div>
-                <button className="btn gold" disabled={sold || full || run.gold < c.cost} onClick={() => onBuy(id)}>
-                  {sold ? '판매됨' : full ? '칸 없음' : `${c.cost}골드`}
+                <button className="btn gold" disabled={sold || full || run.gold < charmPrice(run, id)} onClick={() => onBuy(id)}>
+                  {sold ? '판매됨' : full ? '칸 없음' : `${charmPrice(run, id)}골드`}
                 </button>
               </div>
             );
@@ -213,18 +217,34 @@ export const ShopModal: React.FC<{
         </div>
       </div>
       <h3 className="sub">
-        가진 부적 {run.charms.length}/{MAX_CHARMS}
+        가진 부적 {run.charms.length}/{MAX_CHARMS} · Lv.{top}까지 강화할 수 있습니다
       </h3>
       <div className="owned">
-        {run.charms.map((id) => (
-          <div key={id}>
-            <Sprite sprite={CHARM_ICONS[id]} scale={2.4} />
-            <span>{CHARMS[id].nameKo}</span>
-            <button className="btn small" onClick={() => onSell(id)}>
-              팔기 {sellPrice(id)}
-            </button>
-          </div>
-        ))}
+        {run.charms.map((id) => {
+          const lv = charmLevel(run, id);
+          const cost = upgradePrice(run, id);
+          return (
+            <div key={id}>
+              <Sprite sprite={CHARM_ICONS[id]} scale={2.8} />
+              <div>
+                <b>
+                  {CHARMS[id].nameKo} <i className={`lvtag lv${lv}`}>Lv.{lv}</i>
+                </b>
+                <p>{CHARMS[id].desc(lv)}</p>
+              </div>
+              {lv < top ? (
+                <button className="btn small gold" disabled={run.gold < cost} title={`Lv.${lv + 1}: ${CHARMS[id].desc(lv + 1)}`} onClick={() => onUpgrade(id)}>
+                  강화 {cost}
+                </button>
+              ) : (
+                <span className="maxed">최대</span>
+              )}
+              <button className="btn small" onClick={() => onSell(id)}>
+                팔기 {sellPrice(id, lv)}
+              </button>
+            </div>
+          );
+        })}
         {!run.charms.length && <p className="dim">아직 없습니다.</p>}
       </div>
     </Modal>
@@ -325,15 +345,24 @@ export const CodexModal: React.FC<{ onClose: () => void }> = ({ onClose }) => (
       })}
     </div>
     <p className="dim">
-      단축키: Space 소환 · A 자동 발사 · F 풀파워 · Enter 전투 · S 상점 · 1·2·3 카드 선택. Lv.3이 되면 승급합니다.
+      단축키: Space 소환 · A 자동 발사 · F 풀파워 · Enter 전투 · S 상점 · T 전직소 · 숫자 키 카드 선택
     </p>
   </Modal>
 );
 
-export const TitleScreen: React.FC<{ saved: Run | null; onContinue: () => void; onNew: () => void; onCodex: () => void }> = ({
+export const TitleScreen: React.FC<{
+  saved: Run | null;
+  meta: Meta;
+  onContinue: () => void;
+  onNew: () => void;
+  onStars: () => void;
+  onCodex: () => void;
+}> = ({
   saved,
+  meta,
   onContinue,
   onNew,
+  onStars,
   onCodex,
 }) => {
   const best = bestWave();
@@ -378,6 +407,12 @@ export const TitleScreen: React.FC<{ saved: Run | null; onContinue: () => void; 
           새 모험
           <small>고블린 초원 웨이브 1부터</small>
         </button>
+        <button className={`btn huge ${meta.stars > 0 ? 'starry' : ''}`} onClick={onStars}>
+          <span className="star">★</span> 별 트리 {meta.stars}
+          <small>
+            켠 별 {meta.nodes.length}/{STAR_LIST.length} · 영구 강화
+          </small>
+        </button>
         <button className="btn huge" onClick={onCodex}>
           도감
           <small>직업 8종과 단축키</small>
@@ -387,7 +422,13 @@ export const TitleScreen: React.FC<{ saved: Run | null; onContinue: () => void; 
   );
 };
 
-export const EndModal: React.FC<{ run: Run; onNew: () => void; onEndless: () => void }> = ({ run, onNew, onEndless }) => {
+export const EndModal: React.FC<{ run: Run; meta: Meta; onNew: () => void; onEndless: () => void; onStars: () => void }> = ({
+  run,
+  meta,
+  onNew,
+  onEndless,
+  onStars,
+}) => {
   const won = run.mode === 'victory';
   const mvp = run.report?.entries[0];
   return (
@@ -399,19 +440,26 @@ export const EndModal: React.FC<{ run: Run; onNew: () => void; onEndless: () => 
         </p>
         {mvp && (
           <div className="mvp">
-            <HeroSprite classId={mvp.classId} level={mvp.level} scale={mvp.classId === 'dragon' ? 4 : 6} />
+            <HeroSprite classId={mvp.classId} level={mvp.level} adv={mvp.adv} scale={mvp.classId === 'dragon' ? 4 : 6} />
             <p>
               마지막 전투 최고의 용사
               <br />
               <b style={{ color: HERO_CLASSES[mvp.classId].color }}>
-                {heroName(mvp.classId, mvp.level)} Lv.{mvp.level}
+                {heroName(mvp.classId, mvp.level, mvp.adv)} Lv.{mvp.level}
               </b>
               <br />
               피해 {fmt(mvp.damage)}
             </p>
           </div>
         )}
+        <p className="star-gain">
+          이번 판에서 <span className="star">★</span> <b>{run.starsEarned}</b>개를 모았습니다. 별 트리에서 영구 강화를 켜 보세요.
+        </p>
         <div className="title-btns">
+          <button className={`btn huge ${won ? '' : 'go'}`} onClick={onStars}>
+            <span className="star">★</span> 별 트리 {meta.stars}
+            <small>다음 판이 더 강해집니다</small>
+          </button>
           {won && (
             <button className="btn huge go" onClick={onEndless}>
               무한의 심연으로

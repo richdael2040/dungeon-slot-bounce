@@ -13,6 +13,7 @@ import {
   PendingMerge,
   QueuedOrb,
   Rng,
+  StarId,
   TableCoin,
   WallPad,
 } from '../types/game';
@@ -120,12 +121,12 @@ export function createTable(): TableState {
 }
 
 /** Fresh stat bars, coins and (on boss waves) a stone statue; orbs stay where they came to rest. */
-export function setupTableForWave(t: TableState, wave: number, charms: CharmId[], rng: Rng = Math.random) {
+export function setupTableForWave(t: TableState, wave: number, charms: CharmId[], rng: Rng = Math.random, stars: StarId[] = []) {
   t.pads = rollPads(rng);
   t.pairs = {};
   t.statue =
     wave % 5 === 0 ? { enemyId: getRegion(wave).bossTypeId, x: 478, y: 118 + rng() * 104, r: 38, hits: 0, flash: 0 } : null;
-  const coins = 2 + (charms.includes('crown_of_greed') ? 2 : 0);
+  const coins = 2 + 2 * charms.filter((c) => c === 'crown_of_greed').length + (stars.includes('coins') ? 2 : 0);
   t.coins = [];
   for (let guard = 0; t.coins.length < coins && guard < 60; guard++) {
     const x = 150 + rng() * 420;
@@ -291,7 +292,7 @@ function collideWalls(h: { x: number; y: number; vx: number; vy: number; r: numb
   return hit;
 }
 
-export function stepTable(t: TableState, dt: number, hacks: HackId[], charms: CharmId[], rng: Rng = Math.random) {
+export function stepTable(t: TableState, dt: number, hacks: HackId[], charms: CharmId[], rng: Rng = Math.random, stars: StarId[] = []) {
   dt = Math.min(dt, 0.04);
   if (!t.silent) stepFx(t, dt);
   for (const p of t.pads) p.flash = Math.max(0, p.flash - dt * 3);
@@ -313,8 +314,8 @@ export function stepTable(t: TableState, dt: number, hacks: HackId[], charms: Ch
   const drag = Math.pow(elastic ? 0.9945 : 0.9905, sdt * 60);
   const friction = (elastic ? 30 : 60) * sdt;
   const bull = bullMult(hacks);
-  const padMult = hacks.includes('pad_overcharge') ? 1.6 : 1;
-  const gift = charms.includes('bards_golden_lute') ? 2 : 1;
+  const padMult = (hacks.includes('pad_overcharge') ? 1.6 : 1) * (stars.includes('padplus') ? 1.25 : 1);
+  const gift = 1 + charms.filter((c) => c === 'bards_golden_lute').length;
 
   for (let s = 0; s < SUB; s++) {
     for (const h of t.heroes) {
@@ -481,6 +482,7 @@ function mergeInto(t: TableState, a: Hero, b: Hero, rng: Rng) {
   Object.assign(a, total);
   a.birthAtk += b.birthAtk;
   a.level++;
+  a.adv ??= b.adv;
   a.grade = higherGrade(a.grade, b.grade);
   a.blessings += b.blessings;
   a.traits = [...a.traits, ...b.traits];
@@ -499,11 +501,12 @@ function mergeInto(t: TableState, a: Hero, b: Hero, rng: Rng) {
   ring(t, a.x, a.y, '#ffffff', 80);
   ring(t, a.x, a.y, HERO_CLASSES[a.classId].color, 120, 0.55);
   burst(t, a.x, a.y, '#ffd23f', 24, 260, 'star');
-  floatText(t, a.x, a.y - a.r - 6, `${heroName(a.classId, a.level)} Lv.${a.level}!`, '#ffd23f', 1.6, 1.4);
+  floatText(t, a.x, a.y - a.r - 6, `${heroName(a.classId, a.level, a.adv)} Lv.${a.level}!`, '#ffd23f', 1.6, 1.4);
   sound.merge(a.level);
   t.merges.push({
     heroId: a.id,
     classId: a.classId,
+    adv: a.adv,
     prevLevel,
     newLevel: a.level,
     gradeA,

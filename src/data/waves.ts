@@ -160,7 +160,7 @@ export function getRegion(wave: number): RegionDef {
  * an auto-launching player with random traits wins comfortably early and is pushed hard late.
  */
 const WAVE_POWER = [
-  0.7, 1.2, 1.6, 1.9, 1.6, 2.5, 2.3, 3.0, 3.3, 2.4, 5.0, 4.0, 3.9, 4.5, 3.0, 5.3, 4.1, 4.6, 4.7, 2.6,
+  0.65, 1.1, 1.4, 1.65, 1.4, 2.2, 2.0, 2.6, 2.9, 2.1, 4.4, 3.5, 3.4, 3.9, 2.7, 4.7, 3.7, 4.1, 4.2, 2.4,
 ];
 
 /** Bosses returning in the abyss are levelled to Tiamat's tier. */

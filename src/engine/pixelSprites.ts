@@ -1,4 +1,5 @@
-import { CharmId, EnemyTypeId, HackId, HeroClassId } from '../types/game';
+import { ADVANCED } from '../data/advanced';
+import { AdvancedId, CharmId, EnemyTypeId, HackId, HeroClassId, StarId } from '../types/game';
 import { PixBuf } from './pixbuf';
 
 /** Shared palette for every sprite in the game. All art faces RIGHT; enemies are flipped on draw. */
@@ -186,6 +187,9 @@ Rrr..RrrRrrrrrrrRryyy.........
 };
 
 /** Colour swaps applied once a hero is promoted at Lv.3. */
+/** Advanced jobs wear a dark gold outline so they stand out in a crowd. */
+const ADV_OUTLINE = '#7a4a00';
+
 export const PROMOTED_SWAP: Record<HeroClassId, Record<string, string>> = {
   fighter: { b: '#fbf8ee', B: '#b67a16', g: '#ffd23f', G: '#b67a16', w: '#fff6c9' },
   ranger: { n: '#3c6e8f', N: '#1b3650', t: '#c3c8d6' },
@@ -551,6 +555,23 @@ export const NPC_SPRITES = {
 ....BB.BB....T..
 ....TT.TT.......
 ....TT.TT.......`),
+  trainer: A(`
+......gggg......
+.....gWWWWg.....
+....gWWWWWWg....
+....rrrrrrrrr...
+....sseses..r...
+....sseses...y..
+....sWWWWs..yyy.
+....WWWWWW...T..
+...RRrWWrRR..T..
+..RRRrrWrRRR.T..
+..RRrrrrrrRRsT..
+..sR.yyyy.Rs.T..
+....RRRRRR...T..
+....RRRRRR...T..
+.....RR.RR...T..
+.....TT.TT......`),
 };
 
 /** Rainbow d20: the wild slot symbol. */
@@ -570,6 +591,255 @@ export const WILD_SPRITE = A(`
 ...bbbbbccccccn.
 .....bbbbccc....
 .......bcc......`);
+
+// ---------------------------------------------------------------- star tree icons (9x9)
+
+const SWORD = A(`
+.......ww
+......wWw
+.....wWw.
+....wWw..
+Y..wWw...
+.YwWw....
+..Yw.....
+.T.Y.....
+T...Y....`);
+const HEART = A(`
+.rr...rr.
+rhhr.rrrr
+rhrrrrrrr
+rrrrrrrrR
+rrrrrrrrR
+.rrrrrrR.
+..rrrrR..
+...rrR...
+....R....`);
+const CARD = A(`
+..wwwwww.
+..wyyyyw.
+..wyrryw.
+..wyrryw.
+..wyyyyw.
+..wwwwww.
+..wBBBBw.
+..wBBBBw.
+..wwwwww.`);
+const COIN = A(`
+..yyyyy..
+.yhhhhyY.
+yhyyyyyyY
+yhyYYYyyY
+yhyYyyyyY
+yhyYYYyyY
+yhyyyyyyY
+.yyyyyyY.
+..YYYYY..`);
+const PLUS = A(`
+.........
+...nnn...
+...nln...
+.nnnlnnn.
+.nlllllN.
+.nnnlnNN.
+...nln...
+...NNN...
+.........`);
+const EYE = A(`
+.........
+..mmmmm..
+.mwwwwwm.
+mwwCCCwwm
+mwwCkCwwm
+mwwCCCwwm
+.mwwwwwm.
+..mmmmm..
+.........`);
+const KEY = A(`
+.yyy.....
+yy.yy....
+y...y....
+yy.yy....
+.yyyyyyyy
+...Y..y.y
+......y.y
+.........
+.........`);
+
+export const STAR_ICONS: Record<StarId, PixBuf> = {
+  atk1: SWORD,
+  atk2: SWORD,
+  atk3: SWORD,
+  hp1: HEART,
+  hp2: HEART,
+  hp3: HEART,
+  noble: A(`
+.........
+y...y...y
+yy.yyy.yy
+yyyyyyyyy
+yryybyyry
+yyyyyyyyy
+YYYYYYYYY
+.........
+.........`),
+  mentor: A(`
+.........
+BBBB.BBBB
+BwwwBwwwB
+BwWwBwWwB
+BwwwBwwwB
+BwWwBwWwB
+BwwwBwwwB
+BBBBBBBBB
+....B....`),
+  card4: CARD,
+  cardrare: A(`
+..mmmmmm.
+..mpppPm.
+..mpyypm.
+..myyyym.
+..mpyypm.
+..mpppPm.
+..mppppm.
+..mPPPPm.
+..mmmmmm.`),
+  purse: COIN,
+  recruit: A(`
+.r.......
+.rrrrrrr.
+.rrrwrrr.
+.rrwwwrr.
+.rrrwrrr.
+.rrrrrrr.
+.T.......
+.T.......
+.T.......`),
+  cheap: A(`
+.nn....n.
+n..n..n..
+n..n.n...
+.nn.n....
+...n.....
+..n..nn..
+.n..n..n.
+n...n..n.
+.....nn..`),
+  luck: A(`
+....w....
+..wwwww..
+.wwWwWww.
+wwWkkkWww
+wWkkwkkWw
+wwkkkkkww
+.wwWWWww.
+..wwwww..
+....w....`),
+  rainbow: A(`
+..rrrrr..
+.rooooor.
+royyyyyor
+oynnnnnyo
+yn.bbb.ny
+n.b...b.n
+n.b...b.n
+.........
+.........`),
+  padplus: A(`
+.........
+GGGGGGGGG
+GrrrrrrrG
+GGGGGGGGG
+.........
+...yyy...
+....y....
+...y.y...
+.........`),
+  coins: A(`
+...yyyy..
+..yhyyyY.
+..yyyyyY.
+.yyyyYYYY
+yhyyyY...
+yyyyyYyy.
+.YYYYhyyY
+....yyyyY
+.....YYY.`),
+  room1: PLUS,
+  room2: PLUS,
+  legacy: A(`
+...www...
+..wwwww..
+.wkwwkww.
+.wwwwwww.
+.wwkkwww.
+.wwwwwww.
+.wwwwwww.
+.w.ww.ww.
+.........`),
+  sale: A(`
+.ooooo...
+oowooooo.
+owkwooooo
+oowoooooo
+.oooooooo
+..oooooO.
+...oooO..
+....oO...
+.........`),
+  stock4: A(`
+rwrwrwrwr
+rwrwrwrwr
+RWRWRWRWR
+.T.....T.
+.Ty.c.mT.
+.TTTTTTT.
+.TtttttT.
+.T.....T.
+.........`),
+  gift: A(`
+..yy.yy..
+...yyy...
+rrrryrrrr
+rrrryrrrr
+.RRRyRRR.
+.rrryrrr.
+.rrryrrr.
+.RRRyRRR.
+.........`),
+  smith: A(`
+.gggggg..
+gWWWWWWg.
+gGGGGGGg.
+.gg.tt...
+....tt...
+....tt...
+....tt...
+....tt...
+....TT...`),
+  hack4: EYE,
+  hack0: KEY,
+  heart: HEART,
+  comfort: A(`
+....y....
+...yyy...
+..yyhyy..
+.TTTTTTT.
+.TyhyyyT.
+.tttttttT
+.ttttttTT
+.TTTTTTT.
+.........`),
+  mend: A(`
+.yyyyyyy.
+yoooooooy
+yyooooY.y
+.yooooYy.
+..yoooY..
+...yyY...
+....Y....
+...yyY...
+..yyyyY..`),
+};
 
 // ---------------------------------------------------------------- item icons (12x12)
 
@@ -922,6 +1192,7 @@ export function drawSprite(
   ctx.restore();
 }
 
-export function heroSpriteOpts(classId: HeroClassId, level: number): SpriteOpts {
+export function heroSpriteOpts(classId: HeroClassId, level: number, adv?: AdvancedId): SpriteOpts {
+  if (adv) return { swap: ADVANCED[adv].swap, swapKey: `adv-${adv}`, outline: ADV_OUTLINE };
   return level >= 3 ? { swap: PROMOTED_SWAP[classId], swapKey: `promo-${classId}` } : {};
 }

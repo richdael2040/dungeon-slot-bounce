@@ -1,5 +1,6 @@
+import { ADVANCED } from '../data/advanced';
 import { HERO_CLASSES, HERO_GRADES } from '../data/classes';
-import { Hero, HeroClassId, HeroGrade, Particle } from '../types/game';
+import { AdvancedId, Hero, HeroClassId, HeroGrade, Particle } from '../types/game';
 import { FxLayer } from './fx';
 import { bake, HERO_SPRITES, heroSpriteOpts } from './pixelSprites';
 
@@ -112,14 +113,14 @@ export function portraitCrop(classId: HeroClassId): [number, number, number] {
 
 export function drawOrb(
   ctx: CanvasRenderingContext2D,
-  o: { classId: HeroClassId; level: number; grade: HeroGrade },
+  o: { classId: HeroClassId; level: number; grade: HeroGrade; adv?: AdvancedId },
   x: number,
   y: number,
   r: number,
   glow = 0,
   flash = 0
 ) {
-  const def = HERO_CLASSES[o.classId];
+  const color = o.adv ? ADVANCED[o.adv].color : HERO_CLASSES[o.classId].color;
   const rim = HERO_GRADES[o.grade].color;
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.beginPath();
@@ -147,11 +148,11 @@ export function drawOrb(
   ctx.clip();
   ctx.fillStyle = '#211c33';
   ctx.fillRect(x - r, y - r, r * 2, r * 2);
-  ctx.fillStyle = def.color;
+  ctx.fillStyle = color;
   ctx.globalAlpha = 0.45;
   ctx.fillRect(x - r, y - r, r * 2, r * 2);
   ctx.globalAlpha = 1;
-  const b = bake(HERO_SPRITES[o.classId], { ...heroSpriteOpts(o.classId, o.level), tint: flash > 0.5 ? 'white' : undefined });
+  const b = bake(HERO_SPRITES[o.classId], { ...heroSpriteOpts(o.classId, o.level, o.adv), tint: flash > 0.5 ? 'white' : undefined });
   const [cx, cy, cs] = portraitCrop(o.classId);
   ctx.imageSmoothingEnabled = false;
   const s = r * 1.82;

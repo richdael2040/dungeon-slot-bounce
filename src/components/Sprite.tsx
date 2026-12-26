@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef } from 'react';
 import { portraitCrop } from '../engine/draw';
 import { PixBuf } from '../engine/pixbuf';
 import { bake, HERO_SPRITES, heroSpriteOpts, SpriteOpts } from '../engine/pixelSprites';
-import { HeroClassId } from '../types/game';
+import { AdvancedId, HeroClassId } from '../types/game';
 
 interface Props {
   sprite: PixBuf;
@@ -24,16 +24,17 @@ export const Sprite: React.FC<Props> = ({ sprite, scale = 3, opts, crop, classNa
   return <canvas ref={ref} width={w} height={h} className={`sprite ${className ?? ''}`} style={{ width: w * scale, height: h * scale }} />;
 };
 
-export const HeroSprite: React.FC<{ classId: HeroClassId; level?: number; scale?: number; head?: boolean }> = ({
+export const HeroSprite: React.FC<{ classId: HeroClassId; level?: number; adv?: AdvancedId; scale?: number; head?: boolean }> = ({
   classId,
   level = 1,
+  adv,
   scale = 3,
   head,
 }) => (
   <Sprite
     sprite={HERO_SPRITES[classId]}
     scale={scale}
-    opts={heroSpriteOpts(classId, level)}
+    opts={heroSpriteOpts(classId, level, adv)}
     crop={head ? portraitCrop(classId) : undefined}
   />
 );

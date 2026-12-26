@@ -3,7 +3,10 @@ import { bumpGift, combatStats } from '../src/data/classes';
 import { evaluateGrid, PATTERNS, spinSlot } from '../src/data/patterns';
 import { CHARMS, HACKS, MAX_CHARMS, TRAITS } from '../src/data/upgrades';
 import { CAMPAIGN_WAVES, ENEMIES, enemyFormation, enemyScale, getRegion, getWaveDef } from '../src/data/waves';
+import { ADVANCED, RECIPES } from '../src/data/advanced';
+import { STAR_LIST, STARS, starsForWave } from '../src/data/stars';
 import { battleShare, createBattle, stepBattle } from '../src/engine/battle';
+import { bestWave, canUnlock, loadMeta, saveMeta, unlock } from '../src/engine/meta';
 import * as R from '../src/engine/run';
 import { BULLSEYE, createTable, launchOrb, makeHero, previewAim, ringMultAt, sacrifice, stepTable, TableState } from '../src/engine/table';
 import { Hero, HeroClassId, Rng, SlotSymbol } from '../src/types/game';
@@ -319,14 +322,172 @@ describe('한 판의 규칙', () => {
   });
 });
 
+const freshStorage = () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => void store.set(k, v),
+    removeItem: (k: string) => void store.delete(k),
+  });
+};
+
+describe('부적 강화', () => {
+  it('Lv.3까지 올릴 수 있고 효과가 레벨만큼 커진다', () => {
+    const r = R.newRun(seeded(6));
+    r.gold = 9999;
+    r.charms = ['belt_of_giant_strength'];
+    const h = hero('fighter');
+    const atk = () => combatStats(h, R.activeCharms(r), []).atk;
+    const [a0, a1] = [combatStats(h, [], []).atk, atk()];
+    expect(R.upgradeCharm(r, 'belt_of_giant_strength')).toBe(true);
+    expect(atk() - a0).toBeCloseTo((a1 - a0) * 2);
+    expect(R.upgradeCharm(r, 'belt_of_giant_strength')).toBe(true);
+    expect(R.charmLevel(r, 'belt_of_giant_strength')).toBe(3);
+    const gold = r.gold;
+    expect(R.upgradeCharm(r, 'belt_of_giant_strength')).toBe(false);
+    expect(r.gold).toBe(gold);
+    r.stars = ['smith'];
+    expect(R.upgradeCharm(r, 'belt_of_giant_strength')).toBe(true);
+  });
+
+  it('골드가 모자라면 안 되고, 팔면 레벨이 사라진다', () => {
+    const r = R.newRun(seeded(6));
+    r.charms = ['bag_of_holding'];
+    r.gold = 0;
+    expect(R.upgradeCharm(r, 'bag_of_holding')).toBe(false);
+    r.gold = 500;
+    const room = R.space(r);
+    R.upgradeCharm(r, 'bag_of_holding');
+    expect(R.space(r)).toBe(room + 1);
+    const before = r.gold;
+    R.sellCharm(r, 'bag_of_holding');
+    expect(r.gold).toBe(before + 60); // half of two levels
+    expect(R.space(r)).toBe(R.BASE_SPACE);
+    r.charms = ['bag_of_holding'];
+    expect(R.charmLevel(r, 'bag_of_holding')).toBe(1);
+  });
+});
+
+describe('전직', () => {
+  it('레시피 10종은 서로 다른 두 직업이고 겹치지 않는다', () => {
+    expect(RECIPES).toHaveLength(10);
+    expect(RECIPES.every((d) => d.main !== d.partner)).toBe(true);
+    expect(new Set(RECIPES.map((d) => `${d.main}+${d.partner}`)).size).toBe(10);
+  });
+
+  it('두 용사의 능력치와 특성을 합쳐 자리를 하나 비운다', () => {
+    const r = R.newRun(seeded(6));
+    const f = hero('fighter', 3, 200, 100);
+    const weak = hero('wizard', 2, 300, 100);
+    const strong = hero('wizard', 3, 400, 200);
+    weak.traits = ['frost_bite'];
+    r.table.heroes = [f, weak, strong];
+    r.gold = 500;
+    const want = Math.round((f.atk + weak.atk) * R.PROMOTE_BOOST);
+    expect(R.promote(r, 'eldritch_knight')).toBe(true);
+    expect(r.gold).toBe(420);
+    expect(r.table.heroes).toEqual([f, strong]); // the weaker partner is used up
+    expect([f.adv, f.level, f.atk]).toEqual(['eldritch_knight', 3, want]);
+    expect(f.traits).toEqual(['frost_bite', ...ADVANCED.eldritch_knight.traits]);
+    expect(R.promoteCost(r)).toBe(120);
+    expect(R.promote(r, 'eldritch_knight')).toBe(false); // already promoted
+  });
+
+  it('Lv.1이거나 골드가 없으면 할 수 없다', () => {
+    const r = R.newRun(seeded(6));
+    r.gold = 500;
+    r.table.heroes = [hero('fighter', 2, 200, 100), hero('cleric', 1, 300, 200)];
+    expect(R.promote(r, 'crusader')).toBe(false);
+    r.table.heroes[1].level = 2;
+    r.gold = 79;
+    expect(R.promote(r, 'crusader')).toBe(false);
+    r.gold = 80;
+    expect(R.promote(r, 'crusader')).toBe(true);
+  });
+
+  it('전직한 용사는 합체해도 직업을 지키고 전투까지 이어진다', () => {
+    const t = createTable();
+    const adv = { ...hero('rogue', 2, 200, 170), adv: 'shadow_dancer' as const };
+    t.heroes = [adv];
+    launchOrb(t, orb('rogue', 2), 0, 0.6);
+    settle(t);
+    expect(t.heroes[0]).toMatchObject({ level: 3, adv: 'shadow_dancer' });
+    expect(createBattle(t.heroes, 1, [], []).units[0].adv).toBe('shadow_dancer');
+  });
+});
+
+describe('별 트리', () => {
+  beforeEach(freshStorage);
+
+  it('모든 별이 가운데까지 이어지고 자리가 겹치지 않는다', () => {
+    expect(new Set(STAR_LIST.map((s) => `${s.col},${s.row}`)).size).toBe(STAR_LIST.length);
+    for (const s of STAR_LIST) {
+      let at = s;
+      for (let i = 0; at.req && i < 20; i++) at = STARS[at.req];
+      expect(at.req).toBeNull();
+      expect(s.col === 5 && s.row === 5).toBe(false);
+    }
+  });
+
+  it('별이 있고 앞 칸이 켜져 있어야 켤 수 있다', () => {
+    let m = { stars: 7, nodes: [] as (typeof STAR_LIST)[number]['id'][] };
+    expect(canUnlock(m, 'atk2')).toBe(false);
+    m = unlock(m, 'atk1');
+    expect(m).toEqual({ stars: 5, nodes: ['atk1'] });
+    expect(unlock(m, 'atk1')).toBe(m);
+    m = unlock(m, 'atk2');
+    expect(m).toEqual({ stars: 0, nodes: ['atk1', 'atk2'] });
+  });
+
+  it('웨이브를 깨면 별이 쌓이고 게임오버가 되어도 남는다', () => {
+    const rng = seeded(5);
+    const r = R.newRun(rng);
+    r.table.heroes = [hero('fighter', 5), hero('barbarian', 5, 360, 200)];
+    fightOut(r, rng);
+    expect([r.starsEarned, loadMeta().stars]).toEqual([1, 1]);
+    r.wave = 19;
+    r.hearts = 1;
+    r.table.heroes = [hero('bard')];
+    fightOut(r, rng);
+    expect(r.mode).toBe('gameover');
+    expect(loadMeta().stars).toBe(1);
+  });
+
+  it('별 트리 이전에 플레이한 기록만큼 별을 돌려준다', () => {
+    localStorage.setItem('dungeon-slot-bounce/best', '9'); // cleared 1-8, boss at 5
+    expect(loadMeta()).toEqual({ stars: 10, nodes: [] });
+    localStorage.setItem('dungeon-slot-bounce/best', '15');
+    expect(loadMeta().stars).toBe(10); // paid out once
+    expect(starsForWave(5)).toBe(3);
+  });
+
+  it('켠 별이 새 판에 적용된다', () => {
+    saveMeta({ stars: 0, nodes: STAR_LIST.map((s) => s.id) });
+    const all = loadMeta().nodes;
+    const r = R.newRun(seeded(3), all);
+    expect([r.gold, r.hearts, R.space(r) >= 14, r.queue.length, r.charms.length]).toEqual([160, 4, true, 1, 1]);
+    expect(r.stock).toHaveLength(4);
+    expect(r.hackOffer).toHaveLength(4);
+    const h = hero('ranger');
+    expect(combatStats(h, [], [], all).atk / combatStats(h, [], []).atk).toBeCloseTo(1.35);
+    r.summons = 2;
+    expect(R.summonCost(r)).toBe(80);
+  });
+});
+
 describe('자동 저장', () => {
-  beforeEach(() => {
-    const store = new Map<string, string>();
-    vi.stubGlobal('localStorage', {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => void store.set(k, v),
-      removeItem: (k: string) => void store.delete(k),
-    });
+  beforeEach(freshStorage);
+
+  it('보스를 잡고 해킹을 고르기 전에 꺼도 보스를 다시 잡지 않는다', () => {
+    const r = R.newRun(seeded(8));
+    r.wave = 6;
+    r.hackOffer = ['super_elastic'];
+    r.charms = ['boots_of_haste'];
+    r.charmLv = { boots_of_haste: 2 };
+    R.saveRun(r);
+    const back = R.loadRun()!;
+    expect(back.hackOffer).toEqual(['super_elastic']);
+    expect(R.charmLevel(back, 'boots_of_haste')).toBe(2);
   });
 
   it('준비 단계를 그대로 되살리고, 게임오버면 지운다', () => {
@@ -340,7 +501,7 @@ describe('자동 저장', () => {
     expect(back).toMatchObject({ wave: 7, gold: 321, hacks: ['twin_launch'], mode: 'prep' });
     expect(back.table.heroes).toEqual(r.table.heroes);
     expect(back.table.pads).toEqual(r.table.pads);
-    expect(R.bestWave()).toBe(7);
+    expect(bestWave()).toBe(7);
     r.mode = 'gameover';
     R.saveRun(r);
     expect(R.loadRun()).toBeNull();
