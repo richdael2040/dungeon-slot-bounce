@@ -1,421 +1,149 @@
-import { ALL_SLOT_SYMBOLS, CORE_HERO_CLASSES, HERO_CLASSES } from './classes';
+import { ALL_SYMBOLS, CORE_CLASSES, HERO_CLASSES, heroName, rollHeroGrade } from './classes';
 import {
   GridCoord,
   HackId,
   HeroClassId,
-  PaylineDef,
-  PaylineMatch,
-  QueuedHero,
-  SlotSpinResult,
+  PatternDef,
+  PatternMatch,
+  QueuedOrb,
+  Rng,
   SlotSymbol,
+  SpinResult,
 } from '../types/game';
 
-/**
- * 29 Payline Patterns on a 5×3 Slot Grid (rows 0..2, cols 0..4)
- * - 9 five-cell patterns (3 rows, V, Inv-V, 2 waves, Crown, Valley)
- * - 20 three-cell patterns (5 columns, 6 diagonals, 6 mini-Vs, 3 diamond/cross triads)
- */
-export const PAYLINES: PaylineDef[] = [
-  // 1-3: Horizontal 5-cell rows
-  {
-    id: 'row_top',
-    nameKo: '상단 일직선',
-    kind: 'line5',
-    color: '#facc15',
-    cells: [
-      { row: 0, col: 0 }, { row: 0, col: 1 }, { row: 0, col: 2 }, { row: 0, col: 3 }, { row: 0, col: 4 },
-    ],
-  },
-  {
-    id: 'row_mid',
-    nameKo: '중앙 일직선',
-    kind: 'line5',
-    color: '#fb923c',
-    cells: [
-      { row: 1, col: 0 }, { row: 1, col: 1 }, { row: 1, col: 2 }, { row: 1, col: 3 }, { row: 1, col: 4 },
-    ],
-  },
-  {
-    id: 'row_bot',
-    nameKo: '하단 일직선',
-    kind: 'line5',
-    color: '#f87171',
-    cells: [
-      { row: 2, col: 0 }, { row: 2, col: 1 }, { row: 2, col: 2 }, { row: 2, col: 3 }, { row: 2, col: 4 },
-    ],
-  },
+export const ROWS = 3;
+export const COLS = 5;
 
-  // 4-9: 6 five-cell shape patterns
-  {
-    id: 'v_shape',
-    nameKo: '대형 V 패턴',
-    kind: 'line5',
-    color: '#38bdf8',
-    cells: [
-      { row: 0, col: 0 }, { row: 1, col: 1 }, { row: 2, col: 2 }, { row: 1, col: 3 }, { row: 0, col: 4 },
-    ],
-  },
-  {
-    id: 'inv_v_shape',
-    nameKo: '역 V 산봉우리',
-    kind: 'line5',
-    color: '#a78bfa',
-    cells: [
-      { row: 2, col: 0 }, { row: 1, col: 1 }, { row: 0, col: 2 }, { row: 1, col: 3 }, { row: 2, col: 4 },
-    ],
-  },
-  {
-    id: 'wave_down',
-    nameKo: '하강 계단',
-    kind: 'line5',
-    color: '#34d399',
-    cells: [
-      { row: 0, col: 0 }, { row: 0, col: 1 }, { row: 1, col: 2 }, { row: 2, col: 3 }, { row: 2, col: 4 },
-    ],
-  },
-  {
-    id: 'wave_up',
-    nameKo: '상승 계단',
-    kind: 'line5',
-    color: '#2dd4bf',
-    cells: [
-      { row: 2, col: 0 }, { row: 2, col: 1 }, { row: 1, col: 2 }, { row: 0, col: 3 }, { row: 0, col: 4 },
-    ],
-  },
-  {
-    id: 'crown_arch',
-    nameKo: '왕관 아치',
-    kind: 'line5',
-    color: '#f472b6',
-    cells: [
-      { row: 1, col: 0 }, { row: 0, col: 1 }, { row: 0, col: 2 }, { row: 0, col: 3 }, { row: 1, col: 4 },
-    ],
-  },
-  {
-    id: 'valley_bowl',
-    nameKo: '협곡 아치',
-    kind: 'line5',
-    color: '#fb7185',
-    cells: [
-      { row: 1, col: 0 }, { row: 2, col: 1 }, { row: 2, col: 2 }, { row: 2, col: 3 }, { row: 1, col: 4 },
-    ],
-  },
-
-  // 10-14: 5 Vertical 3-cell columns
-  ...([0, 1, 2, 3, 4] as const).map((col): PaylineDef => ({
-    id: `col_${col}`,
-    nameKo: `${col + 1}열 세로`,
-    kind: 'line3',
-    color: '#60a5fa',
-    cells: [
-      { row: 0, col }, { row: 1, col }, { row: 2, col },
-    ],
-  })),
-
-  // 15-17: 3 Down-Right diagonals
-  ...([0, 1, 2] as const).map((col): PaylineDef => ({
-    id: `diag_dr_${col}`,
-    nameKo: `우하향 대각선 ${col + 1}`,
-    kind: 'line3',
-    color: '#c084fc',
-    cells: [
-      { row: 0, col }, { row: 1, col: col + 1 }, { row: 2, col: col + 2 },
-    ],
-  })),
-
-  // 18-20: 3 Up-Right diagonals
-  ...([0, 1, 2] as const).map((col): PaylineDef => ({
-    id: `diag_ur_${col}`,
-    nameKo: `우상향 대각선 ${col + 1}`,
-    kind: 'line3',
-    color: '#f59e0b',
-    cells: [
-      { row: 2, col }, { row: 1, col: col + 1 }, { row: 0, col: col + 2 },
-    ],
-  })),
-
-  // 21-23: 3 Mini-V top dips
-  ...([0, 1, 2] as const).map((col): PaylineDef => ({
-    id: `mini_v_${col}`,
-    nameKo: `미니 V ${col + 1}`,
-    kind: 'line3',
-    color: '#4ade80',
-    cells: [
-      { row: 0, col }, { row: 1, col: col + 1 }, { row: 0, col: col + 2 },
-    ],
-  })),
-
-  // 24-26: 3 Mini-Inverted-V bottom peaks
-  ...([0, 1, 2] as const).map((col): PaylineDef => ({
-    id: `mini_inv_v_${col}`,
-    nameKo: `미니 역V ${col + 1}`,
-    kind: 'line3',
-    color: '#f43f5e',
-    cells: [
-      { row: 2, col }, { row: 1, col: col + 1 }, { row: 2, col: col + 2 },
-    ],
-  })),
-
-  // 27-29: 3 Mystic Triad patterns (left/center/right diamond chevrons)
-  {
-    id: 'triad_left',
-    nameKo: '좌측 트라이어드',
-    kind: 'line3',
-    color: '#22d3ee',
-    cells: [
-      { row: 0, col: 1 }, { row: 1, col: 0 }, { row: 2, col: 1 },
-    ],
-  },
-  {
-    id: 'triad_center',
-    nameKo: '중앙 룬 트라이어드',
-    kind: 'line3',
-    color: '#fde047',
-    cells: [
-      { row: 0, col: 2 }, { row: 1, col: 1 }, { row: 1, col: 3 },
-    ],
-  },
-  {
-    id: 'triad_right',
-    nameKo: '우측 트라이어드',
-    kind: 'line3',
-    color: '#818cf8',
-    cells: [
-      { row: 0, col: 3 }, { row: 1, col: 4 }, { row: 2, col: 3 },
-    ],
-  },
-];
-
-let uidCounter = 1;
+let uid = 0;
 export function nextUid(prefix: string): string {
-  uidCounter += 1;
-  return `${prefix}_${Date.now().toString(36)}_${uidCounter}`;
+  uid += 1;
+  return `${prefix}_${Date.now().toString(36)}_${uid}`;
 }
 
-export function getSymbolWeights(hacks: HackId[]): Record<SlotSymbol, number> {
-  const weights = {} as Record<SlotSymbol, number>;
-  for (const sym of ALL_SLOT_SYMBOLS) {
-    weights[sym] = HERO_CLASSES[sym].slotWeight;
-  }
-  if (hacks.includes('loaded_dice_fighter')) weights.fighter *= 2.1;
-  if (hacks.includes('loaded_dice_wizard')) weights.wizard *= 2.1;
-  if (hacks.includes('loaded_dice_ranger')) weights.ranger *= 2.1;
-  if (hacks.includes('loaded_dice_rogue')) weights.rogue *= 2.1;
-  if (hacks.includes('dragon_magnet')) weights.dragon *= 2.6;
-  return weights;
-}
-
-function pickWeightedSymbol(weights: Record<SlotSymbol, number>, rng: () => number): SlotSymbol {
-  let total = 0;
-  for (const sym of ALL_SLOT_SYMBOLS) total += weights[sym];
-  let r = rng() * total;
-  for (const sym of ALL_SLOT_SYMBOLS) {
-    r -= weights[sym];
-    if (r <= 0) return sym;
-  }
-  return 'fighter';
-}
-
-export function generateSlotGrid(hacks: HackId[], rng: () => number = Math.random): SlotSymbol[][] {
-  const weights = getSymbolWeights(hacks);
-  const grid: SlotSymbol[][] = [];
-  for (let r = 0; r < 3; r++) {
-    const row: SlotSymbol[] = [];
-    for (let c = 0; c < 5; c++) {
-      row.push(pickWeightedSymbol(weights, rng));
-    }
-    grid.push(row);
-  }
-  return grid;
-}
-
-/**
- * Resolve a contiguous run of symbols along a payline, treating 'dragon' as wildcard.
- */
-function findBestRun(
-  grid: SlotSymbol[][],
-  cells: GridCoord[]
-): { symbol: HeroClassId; matchedCells: GridCoord[]; allDragons: boolean } | null {
-  let best: { symbol: HeroClassId; matchedCells: GridCoord[]; allDragons: boolean } | null = null;
-
-  for (let start = 0; start < cells.length; start++) {
-    let target: HeroClassId | null = null;
-    const run: GridCoord[] = [];
-    let pureDragon = true;
-
-    for (let i = start; i < cells.length; i++) {
-      const sym = grid[cells[i].row][cells[i].col];
-      if (sym === 'dragon') {
-        run.push(cells[i]);
-      } else if (target === null) {
-        target = sym;
-        pureDragon = false;
-        run.push(cells[i]);
-      } else if (sym === target) {
-        run.push(cells[i]);
-      } else {
-        break;
-      }
-    }
-
-    if (run.length >= 3) {
-      const resolvedSymbol: HeroClassId = pureDragon ? 'dragon' : target!;
-      if (!best || run.length > best.matchedCells.length || (run.length === best.matchedCells.length && pureDragon)) {
-        best = {
-          symbol: resolvedSymbol,
-          matchedCells: run,
-          allDragons: pureDragon,
-        };
+/** The 29 patterns: every horizontal run of 3-5 (18), every column (5), every 3-cell diagonal (6). */
+export const PATTERNS: PatternDef[] = (() => {
+  const list: PatternDef[] = [];
+  const rowName = ['윗줄', '가운뎃줄', '아랫줄'];
+  for (let len = 5; len >= 3; len--) {
+    for (let row = 0; row < ROWS; row++) {
+      for (let start = 0; start + len <= COLS; start++) {
+        const cells: GridCoord[] = Array.from({ length: len }, (_, i) => ({ row, col: start + i }));
+        list.push({ id: `row${row}_${start}_${len}`, nameKo: `${rowName[row]} ${len}칸`, kind: 'row', cells });
       }
     }
   }
+  for (let col = 0; col < COLS; col++) {
+    const cells = [0, 1, 2].map((row) => ({ row, col }));
+    list.push({ id: `col${col}`, nameKo: '세로 3칸', kind: 'col', cells });
+  }
+  for (let col = 0; col + 2 < COLS; col++) {
+    list.push({
+      id: `diagD${col}`,
+      nameKo: '대각선 3칸',
+      kind: 'diag',
+      cells: [0, 1, 2].map((i) => ({ row: i, col: col + i })),
+    });
+    list.push({
+      id: `diagU${col}`,
+      nameKo: '대각선 3칸',
+      kind: 'diag',
+      cells: [0, 1, 2].map((i) => ({ row: 2 - i, col: col + i })),
+    });
+  }
+  return list;
+})();
 
-  return best;
+/** Orbs a finished pattern pays out: 3칸 = Lv.1, 4칸 = Lv.1 + Lv.2, 5칸 = Lv.3. */
+export function patternLevels(len: number): number[] {
+  return len >= 5 ? [3] : len === 4 ? [1, 2] : [1];
 }
 
-export function evaluateSlotGrid(grid: SlotSymbol[][]): PaylineMatch[] {
-  const matches: PaylineMatch[] = [];
-  const seenSignatures = new Set<string>();
+export function symbolWeights(hacks: HackId[]): Record<SlotSymbol, number> {
+  const w = Object.fromEntries(ALL_SYMBOLS.map((s) => [s, HERO_CLASSES[s].slotWeight])) as Record<SlotSymbol, number>;
+  if (hacks.includes('loaded_dice_fighter')) w.fighter *= 2;
+  if (hacks.includes('loaded_dice_wizard')) w.wizard *= 2;
+  if (hacks.includes('loaded_dice_ranger')) w.ranger *= 2;
+  if (hacks.includes('loaded_dice_rogue')) w.rogue *= 2;
+  if (hacks.includes('dragon_magnet')) w.dragon *= 2;
+  return w;
+}
 
-  for (const payline of PAYLINES) {
-    if (payline.kind === 'line5') {
-      const run = findBestRun(grid, payline.cells);
-      if (!run) continue;
-
-      const isRow = payline.id.startsWith('row_');
-      const isDragonJackpot =
-        (isRow && run.matchedCells.length === 5 && run.allDragons) ||
-        (run.allDragons && run.matchedCells.length >= 4);
-
-      const sig = `${run.symbol}:${run.matchedCells.map((c) => `${c.row},${c.col}`).sort().join('|')}`;
-      if (seenSignatures.has(sig)) continue;
-      seenSignatures.add(sig);
-
-      const summonLevel = isDragonJackpot
-        ? 2
-        : run.matchedCells.length >= 5
-          ? 3
-          : run.matchedCells.length === 4
-            ? 2
-            : 1;
-
-      matches.push({
-        paylineId: payline.id,
-        paylineNameKo: isDragonJackpot ? '🐉 드래곤 레인보우 잭팟!' : `${payline.nameKo} (${run.matchedCells.length}연속)`,
-        symbol: isDragonJackpot ? 'dragon' : run.symbol,
-        matchedCells: run.matchedCells,
-        matchCount: run.matchedCells.length,
-        summonLevel,
-        isDragonJackpot,
-        color: isDragonJackpot ? '#ffd700' : payline.color,
-      });
-    } else {
-      // 3-cell exact match (wild dragon allowed)
-      const syms = payline.cells.map((c) => grid[c.row][c.col]);
-      const nonDragons = syms.filter((s) => s !== 'dragon');
-      const allSame =
-        nonDragons.length === 0 || nonDragons.every((s) => s === nonDragons[0]);
-      if (!allSame) continue;
-
-      const allDragons = nonDragons.length === 0;
-      const resolved: HeroClassId = allDragons ? 'dragon' : nonDragons[0];
-      const sig = `${resolved}:${payline.cells.map((c) => `${c.row},${c.col}`).sort().join('|')}`;
-      if (seenSignatures.has(sig)) continue;
-      seenSignatures.add(sig);
-
-      matches.push({
-        paylineId: payline.id,
-        paylineNameKo: allDragons ? '🐉 트리플 드래곤!' : payline.nameKo,
-        symbol: resolved,
-        matchedCells: payline.cells,
-        matchCount: 3,
-        summonLevel: allDragons ? 1 : 1,
-        isDragonJackpot: allDragons,
-        color: allDragons ? '#ffd700' : payline.color,
-      });
-    }
+function pick(weights: Record<SlotSymbol, number>, pool: HeroClassId[], rng: Rng): HeroClassId {
+  let r = rng() * pool.reduce((sum, s) => sum + weights[s], 0);
+  for (const s of pool) {
+    r -= weights[s];
+    if (r <= 0) return s;
   }
+  return pool[pool.length - 1];
+}
 
-  // Sort best matches first (Dragon jackpot > higher count > 5-lines)
-  matches.sort((a, b) => {
-    if (a.isDragonJackpot !== b.isDragonJackpot) return a.isDragonJackpot ? -1 : 1;
-    if (b.summonLevel !== a.summonLevel) return b.summonLevel - a.summonLevel;
-    return b.matchCount - a.matchCount;
-  });
+export function rollGrid(hacks: HackId[], rng: Rng = Math.random): SlotSymbol[][] {
+  const w = symbolWeights(hacks);
+  return Array.from({ length: ROWS }, () => Array.from({ length: COLS }, () => pick(w, ALL_SYMBOLS, rng)));
+}
 
+export function evaluateGrid(grid: SlotSymbol[][]): PatternMatch[] {
+  const matches: PatternMatch[] = [];
+  const rowClaims: PatternMatch[] = [];
+  for (const pattern of PATTERNS) {
+    const syms = pattern.cells.map((c) => grid[c.row][c.col]);
+    const solid: SlotSymbol[] = syms.filter((s) => s !== 'dragon');
+    if (solid.some((s) => s !== solid[0])) continue;
+    const symbol: SlotSymbol = solid.length ? solid[0] : 'dragon';
+    // A shorter run inside a longer one on the same row is not a separate win.
+    if (
+      pattern.kind === 'row' &&
+      rowClaims.some((m) => m.symbol === symbol && pattern.cells.every((c) => m.pattern.cells.some((d) => d.row === c.row && d.col === c.col)))
+    )
+      continue;
+    const match: PatternMatch = {
+      pattern,
+      symbol,
+      levels: symbol === 'dragon' ? [Math.max(1, pattern.cells.length - 2)] : patternLevels(pattern.cells.length),
+    };
+    if (pattern.kind === 'row') rowClaims.push(match);
+    matches.push(match);
+  }
   return matches;
 }
 
-const MAX_HEROES_PER_SPIN = 5;
+export const MAX_ORBS_PER_SPIN = 5;
 
-export function spinSlotMachine(
-  hacks: HackId[],
-  rng: () => number = Math.random
-): SlotSpinResult {
-  const grid = generateSlotGrid(hacks, rng);
-  const matches = evaluateSlotGrid(grid);
-
-  const summonedHeroes: QueuedHero[] = [];
-  let bonusGold = 0;
-  let dragonAwakened = false;
+export function spinSlot(hacks: HackId[], rng: Rng = Math.random): SpinResult {
+  const grid = rollGrid(hacks, rng);
+  const matches = evaluateGrid(grid);
+  const orbs: QueuedOrb[] = [];
+  const add = (classId: HeroClassId, level: number, grade = rollHeroGrade(rng)) =>
+    orbs.push({ id: nextUid('orb'), classId, level, grade });
 
   for (const m of matches) {
-    if (m.isDragonJackpot) dragonAwakened = true;
-    if (summonedHeroes.length < MAX_HEROES_PER_SPIN) {
-      summonedHeroes.push({
-        id: nextUid('qhero'),
-        classId: m.symbol,
-        level: m.summonLevel,
-        fromJackpot: m.isDragonJackpot,
-      });
+    for (const lv of m.levels) {
+      if (orbs.length >= MAX_ORBS_PER_SPIN) break;
+      add(m.symbol, lv, m.symbol === 'dragon' ? 'legendary' : rollHeroGrade(rng));
+    }
+  }
+
+  let pityRoll: number | undefined;
+  let captionKo: string;
+  if (matches.length === 0) {
+    // No pattern: the DM rolls a d20 and sends one reinforcement.
+    pityRoll = 1 + Math.floor(rng() * 20);
+    const crit = pityRoll >= (hacks.includes('expanded_crit_18') ? 18 : 20);
+    if (crit) {
+      add('dragon', 1, 'legendary');
+      captionKo = `d20 ${pityRoll}! 홍룡이 응답했다!`;
     } else {
-      // Overflow matches convert cleanly into extra tavern gold!
-      bonusGold += 10 * m.summonLevel;
+      const c = pick(symbolWeights(hacks), CORE_CLASSES, rng);
+      if (pityRoll >= 15) add(c, 2);
+      else add(c, 1, pityRoll >= 10 ? rollHeroGrade(rng, 'regular') : 'apprentice');
+      captionKo = `패턴 없음 · d20 ${pityRoll} → ${heroName(c, 1)} Lv.${orbs[0].level}`;
     }
+  } else {
+    const best = matches[0];
+    const label = best.symbol === 'dragon' ? '무지개! 홍룡' : heroName(best.symbol, 1);
+    captionKo =
+      `${best.pattern.nameKo} ${label} ${best.levels.map((l) => `Lv.${l}`).join(' + ')}` +
+      (matches.length > 1 ? ` 외 ${matches.length - 1}패턴` : '');
   }
-
-  let pityD20Roll: number | undefined;
-  // Minimum guarantee: if fewer than 2 heroes matched, roll a d20 DM pity save!
-  if (summonedHeroes.length < 2) {
-    pityD20Roll = Math.floor(rng() * 20) + 1;
-    const nat20Threshold = hacks.includes('expanded_crit_18') ? 18 : 20;
-    const needed = 2 - summonedHeroes.length;
-    const weights = getSymbolWeights(hacks);
-    // Use only core classes unless nat 20!
-    for (let i = 0; i < needed; i++) {
-      let chosen: HeroClassId = CORE_HERO_CLASSES[Math.floor(rng() * CORE_HERO_CLASSES.length)];
-      if (pityD20Roll >= nat20Threshold && i === 0) {
-        chosen = 'dragon';
-        dragonAwakened = true;
-      } else {
-        // pick weighted core class
-        let sum = 0;
-        for (const c of CORE_HERO_CLASSES) sum += weights[c];
-        let r = rng() * sum;
-        for (const c of CORE_HERO_CLASSES) {
-          r -= weights[c];
-          if (r <= 0) {
-            chosen = c;
-            break;
-          }
-        }
-      }
-      summonedHeroes.push({
-        id: nextUid('qhero'),
-        classId: chosen,
-        level: pityD20Roll >= 15 ? 2 : 1,
-        fromJackpot: pityD20Roll >= nat20Threshold && i === 0,
-      });
-    }
-    bonusGold += pityD20Roll >= 12 ? 12 : 6;
-  }
-
-  return {
-    grid,
-    matches,
-    summonedHeroes,
-    bonusGold,
-    pityD20Roll,
-    dragonAwakened,
-  };
+  return { grid, matches, orbs, pityRoll, captionKo };
 }

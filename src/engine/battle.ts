@@ -1,1112 +1,960 @@
-import { getEffectiveHeroStats, HERO_CLASSES } from '../data/classes';
+import { combatStats, HERO_CLASSES, heroName } from '../data/classes';
 import { nextUid } from '../data/patterns';
-import { ENEMIES, getWaveDef, getWaveDifficultyMult } from '../data/waves';
+import { ENEMIES, enemyFormation, enemyScale, getWaveDef } from '../data/waves';
 import {
   CharmId,
-  EnemyEntity,
   EnemyTypeId,
-  FloatingText,
   HackId,
+  Hero,
   HeroClassId,
-  HeroEntity,
-  LANE_MAX_Y,
-  LANE_MIN_Y,
-  LightningArc,
-  Particle,
-  Projectile,
-  RETREAT_LINE_X,
-  TABLE_WIDTH,
+  HeroGrade,
+  ReportEntry,
+  Rng,
+  TraitId,
 } from '../types/game';
 import { sound } from './audio';
-import { pushFloatText, spawnBurstParticles, spawnShockwaveRing, updateParticlesAndText } from './physics';
+import { burst, floatText, FxLayer, ring, slash, stepFx } from './fx';
 
-export interface ScheduledSpawn {
-  time: number;
-  typeId: EnemyTypeId;
+/** Field units are sprite pixels. Ground depth runs y = 0 (horizon side) .. 92 (front). */
+export const GROUND_DEPTH = 92;
+
+export interface Unit {
+  id: string;
+  side: 'hero' | 'enemy';
+  classId?: HeroClassId;
+  enemyId?: EnemyTypeId;
+  heroId?: string;
+  level: number;
+  grade: HeroGrade;
+  bonusAtk: number;
+  ringMult: number;
+  boss: boolean;
+  undead: boolean;
+  flying: boolean;
+  pack: number;
+  awake: boolean;
+  x: number;
+  y: number;
+  r: number;
+  hp: number;
+  maxHp: number;
+  shield: number;
+  atk: number;
+  atkSpd: number;
+  crit: number;
+  critMult: number;
+  range: number;
+  speed: number;
+  regen: number;
+  manaRate: number;
+  vamp: number;
+  dr: number;
+  traits: TraitId[];
+  cd: number;
+  mana: number; // 0..1, skill fires when full
+  alive: boolean;
+  revived: boolean;
+  swing: number;
+  flash: number;
+  walk: number;
+  moving: boolean;
+  knock: number;
+  stun: number;
+  slow: number;
+  burn: number;
+  burnDps: number;
+  poison: number;
+  poisonDps: number;
+  poisonT: number;
+  mark: number;
+  inspire: number;
+  hits: number;
+  volley: number; // queued rapid-fire / spin hits
+  volleyT: number;
+  dmgDone: number;
+  healDone: number;
+  bloodlust: number;
+  deadT: number;
 }
 
-export interface BattleState {
+export interface Shot {
+  kind: 'arrow' | 'fireball' | 'holy' | 'note' | 'breath' | 'bolt' | 'ray';
+  from: Unit;
+  target: Unit;
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  speed: number;
+  dmg: number;
+  crit: boolean;
+  aoe: number;
+  bounces: number;
+  hit: string[];
+  color: string;
+  dead?: boolean;
+}
+
+interface Meteor {
+  x: number;
+  y: number;
+  t: number;
+  dmg: number;
+  aoe: number;
+  from: Unit | null;
+  crit: boolean;
+}
+
+export interface Beam {
+  pts: [number, number][];
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+export interface Battle extends FxLayer {
   wave: number;
-  elapsed: number;
-  scrollX: number;
-  distanceMeters: number;
-  isMarching: boolean;
-  bossEntered: boolean;
-  heroes: HeroEntity[];
-  enemies: EnemyEntity[];
-  projectiles: Projectile[];
-  particles: Particle[];
-  floatingTexts: FloatingText[];
-  lightningArcs: LightningArc[];
-  spawnQueue: ScheduledSpawn[];
-  totalEnemiesCount: number;
-  killedCount: number;
-  goldEarned: number;
-  screenShake: number;
-  heroAttackCounts: Record<string, number>;
-  // Charm global timers
-  charmFireballTimer: number;
-  charmLightningTimer: number;
-  charmFrostTimer: number;
-  dustTimer: number;
-  status: 'running' | 'victory' | 'defeat';
-  defeatReasonKo?: string;
+  time: number;
+  units: Unit[];
+  shots: Shot[];
+  meteors: Meteor[];
+  beams: Beam[];
+  gold: number;
+  killed: number;
+  total: number;
+  maxHeroHp: number;
+  maxEnemyHp: number;
+  timers: { fireball: number; bolt: number; frost: number };
+  outro: number;
+  result: 'running' | 'won' | 'lost';
+  done: boolean;
 }
 
-function getFormationRank(classId: HeroClassId): 'front' | 'mid' | 'back' {
-  if (classId === 'fighter' || classId === 'barbarian' || classId === 'rogue') return 'front';
-  if (classId === 'cleric' || classId === 'bard' || classId === 'dragon') return 'mid';
-  return 'back';
+const INTRO = 0.7;
+export const MANA_PER_SEC = 0.12;
+
+function blankUnit(p: Partial<Unit> & Pick<Unit, 'side' | 'x' | 'y' | 'r' | 'maxHp' | 'atk' | 'atkSpd' | 'range' | 'speed'>): Unit {
+  return {
+    id: nextUid('u'),
+    level: 1,
+    grade: 'regular',
+    bonusAtk: 0,
+    ringMult: 1,
+    boss: false,
+    undead: false,
+    flying: false,
+    pack: 0,
+    awake: true,
+    hp: p.maxHp,
+    shield: 0,
+    crit: 0,
+    critMult: 1.5,
+    regen: 0,
+    manaRate: 1,
+    vamp: 0,
+    dr: 0,
+    traits: [],
+    cd: Math.random() * 0.4,
+    mana: 0,
+    alive: true,
+    revived: false,
+    swing: 0,
+    flash: 0,
+    walk: Math.random() * 6,
+    moving: false,
+    knock: 0,
+    stun: 0,
+    slow: 0,
+    burn: 0,
+    burnDps: 0,
+    poison: 0,
+    poisonDps: 0,
+    poisonT: 0,
+    mark: 0,
+    inspire: 0,
+    hits: 0,
+    volley: 0,
+    volleyT: 0,
+    dmgDone: 0,
+    healDone: 0,
+    bloodlust: 0,
+    deadT: 0,
+    ...p,
+  };
 }
 
-export function createBattleState(
-  tableHeroes: HeroEntity[],
-  wave: number,
-  charms: CharmId[],
-  hacks: HackId[]
-): BattleState {
-  const waveDef = getWaveDef(wave);
-  const spawnQueue: ScheduledSpawn[] = [];
-
-  for (const entry of waveDef.spawns) {
-    for (let i = 0; i < entry.count; i++) {
-      spawnQueue.push({
-        time: entry.startDelay + i * entry.delayBetween,
-        typeId: entry.typeId,
-      });
-    }
-  }
-  spawnQueue.sort((a, b) => a.time - b.time);
-
-  // Arrange party cleanly into side-scrolling RPG ranks (Backline -> Midline -> Vanguard)
-  const grouped: Record<'front' | 'mid' | 'back', HeroEntity[]> = {
-    front: [],
-    mid: [],
-    back: [],
-  };
-  for (const h of tableHeroes) {
-    grouped[getFormationRank(h.classId)].push(h);
-  }
-
-  const rankBaseX: Record<'front' | 'mid' | 'back', number> = {
-    front: 230,
-    mid: 158,
-    back: 92,
-  };
-
-  const laneSpan = LANE_MAX_Y - LANE_MIN_Y - 36;
-  const heroes: HeroEntity[] = [];
-
-  (['back', 'mid', 'front'] as const).forEach((rank) => {
-    const list = grouped[rank];
-    list.forEach((h, idx) => {
-      const stats = getEffectiveHeroStats(h, charms, hacks);
-      const hasFighterSyn = h.bumpSynergies.includes('fighter');
-      const hasSentinel = h.feats.includes('sentinel_shield');
-      const startShield =
-        (hasFighterSyn ? Math.round(stats.maxHp * 0.16) : 0) +
-        (hasSentinel ? Math.round(stats.maxHp * 0.3) : 0);
-
-      const t = list.length === 1 ? 0.5 : idx / (list.length - 1);
-      const fy = LANE_MIN_Y + 18 + t * laneSpan;
-      const fx = rankBaseX[rank] + (idx % 2 === 0 ? 10 : -10);
-
-      heroes.push({
-        ...h,
-        x: fx - 35, // Enter striding forward from slightly left!
-        y: fy,
-        vx: 0,
-        vy: 0,
-        formationX: fx,
-        formationY: fy,
-        hp: stats.maxHp,
-        maxHp: stats.maxHp,
-        shield: startShield,
-        atkCooldown: Math.random() * 0.2,
-        alive: true,
-        revivedThisWave: false,
-        bardInspireTimer: 0,
-        hitFlash: 0,
-        attackFlash: 0,
-        facingAngle: 0,
-        walkPhase: idx * 1.1,
-        isMoving: true,
-        totalDamageDealt: 0,
-      });
+/** Camp positions: front line nearest the enemy, up to four per column. */
+export function heroFormation(heroes: Hero[]): Map<string, { x: number; y: number }> {
+  const sorted = [...heroes].sort(
+    (a, b) => HERO_CLASSES[a.classId].rank - HERO_CLASSES[b.classId].rank || b.level - a.level || (a.id < b.id ? -1 : 1)
+  );
+  const out = new Map<string, { x: number; y: number }>();
+  sorted.forEach((h, i) => {
+    const col = Math.floor(i / 4);
+    const inCol = Math.min(4, sorted.length - col * 4);
+    const row = i % 4;
+    out.set(h.id, {
+      x: 232 - col * 44 - (row % 2) * 21,
+      y: inCol === 1 ? 48 : 16 + (row * 66) / (inCol - 1),
     });
   });
+  return out;
+}
 
+export function createBattle(heroes: Hero[], wave: number, charms: CharmId[], hacks: HackId[], bossCut = 0): Battle {
+  const pos = heroFormation(heroes);
+  const units: Unit[] = heroes.map((h) => {
+    const s = combatStats(h, charms, hacks);
+    const p = pos.get(h.id)!;
+    const sentinels = h.traits.filter((t) => t === 'sentinel_shield').length;
+    return blankUnit({
+      side: 'hero',
+      classId: h.classId,
+      heroId: h.id,
+      level: h.level,
+      grade: h.grade,
+      bonusAtk: h.atk - h.birthAtk,
+      ringMult: h.ringMult,
+      flying: h.classId === 'dragon',
+      x: p.x,
+      y: p.y,
+      r: h.classId === 'dragon' ? 11 : 6,
+      maxHp: s.maxHp,
+      shield: Math.round(s.maxHp * 0.3 * sentinels),
+      atk: s.atk,
+      atkSpd: s.atkSpd,
+      crit: s.crit,
+      critMult: s.critMult,
+      range: s.range,
+      speed: s.speed,
+      regen: s.regen,
+      manaRate: s.manaRate,
+      vamp: s.vamp,
+      dr: s.dr,
+      traits: h.traits,
+      mana: 0.25 + Math.random() * 0.25,
+    });
+  });
+  const slots = enemyFormation(wave);
+  for (const s of slots) {
+    const e = ENEMIES[s.typeId];
+    const scale = enemyScale(s.typeId, wave);
+    const hp = Math.round(e.hp * scale.hp);
+    units.push(
+      blankUnit({
+        side: 'enemy',
+        enemyId: s.typeId,
+        pack: s.pack,
+        awake: s.pack === 0,
+        boss: !!e.boss,
+        undead: !!e.undead,
+        flying: !!e.flying,
+        x: s.x,
+        y: s.y,
+        r: e.r,
+        maxHp: hp,
+        hp: Math.round(hp * (e.boss ? 1 - bossCut : 1)),
+        atk: e.atk * scale.atk,
+        atkSpd: e.atkSpd,
+        range: e.range,
+        speed: e.speed,
+        manaRate: 1,
+      })
+    );
+  }
+  const sum = (side: Unit['side']) => units.filter((u) => u.side === side).reduce((a, u) => a + u.maxHp, 0);
   return {
     wave,
-    elapsed: 0,
-    scrollX: 0,
-    distanceMeters: 0,
-    isMarching: true,
-    bossEntered: false,
-    heroes,
-    enemies: [],
-    projectiles: [],
+    time: 0,
+    units,
+    shots: [],
+    meteors: [],
+    beams: [],
+    gold: 0,
+    killed: 0,
+    total: slots.length,
+    maxHeroHp: sum('hero'),
+    maxEnemyHp: sum('enemy'),
+    timers: { fireball: 3, bolt: 4, frost: 5 },
+    outro: 0,
+    result: 'running',
+    done: false,
     particles: [],
-    floatingTexts: [],
-    lightningArcs: [],
-    spawnQueue,
-    totalEnemiesCount: spawnQueue.length,
-    killedCount: 0,
-    goldEarned: 0,
-    screenShake: 0,
-    heroAttackCounts: {},
-    charmFireballTimer: 3.0,
-    charmLightningTimer: 3.8,
-    charmFrostTimer: 4.5,
-    dustTimer: 0,
-    status: heroes.length === 0 ? 'defeat' : 'running',
-    defeatReasonKo: heroes.length === 0 ? '출전한 영웅이 없습니다!' : undefined,
+    texts: [],
+    shake: 0,
   };
 }
 
-function createEnemyEntity(
-  typeId: EnemyTypeId,
-  wave: number,
-  x: number,
-  y: number
-): EnemyEntity {
-  const def = ENEMIES[typeId];
-  const diff = getWaveDifficultyMult(wave);
-  const hp = Math.round(def.hp * diff);
-  const atk = Math.round(def.atk * Math.pow(diff, 0.85));
-
-  return {
-    id: nextUid('enemy'),
-    typeId,
-    nameKo: def.nameKo,
-    isBoss: !!def.isBoss,
-    isUndead: !!def.isUndead,
-    ranged: !!def.ranged,
-    x,
-    y,
-    vx: 0,
-    vy: 0,
-    radius: def.radius,
-    hp,
-    maxHp: hp,
-    atk,
-    speed: def.speed * 1.28, // Snappy side-scrolling advance pace
-    range: def.range,
-    atkSpd: def.atkSpd,
-    atkCooldown: 0.35,
-    specialCooldown: def.specialCooldown ?? 999,
-    goldDrop: def.goldDrop,
-    color: def.color,
-    accentColor: def.accentColor,
-    alive: true,
-    hitFlash: 0,
-    slowTimer: 0,
-    burnTimer: 0,
-    burnDps: 0,
-    poisonStacks: 0,
-    poisonTimer: 0,
-    markedTimer: 0,
-    walkPhase: Math.random() * Math.PI * 2,
-    attackFlash: 0,
-  };
+/** Tug-of-war share for the top gauge: our remaining strength vs theirs. */
+export function battleShare(b: Battle): number {
+  const left = (side: Unit['side'], max: number) =>
+    b.units.reduce((s, u) => s + (u.side === side && u.alive ? u.hp : 0), 0) / Math.max(1, max);
+  const h = left('hero', b.maxHeroHp);
+  const e = left('enemy', b.maxEnemyHp);
+  return h + e <= 0 ? 0.5 : h / (h + e);
 }
 
-export function stepBattleState(
-  state: BattleState,
-  dt: number,
-  charms: CharmId[],
-  hacks: HackId[],
-  rng: () => number = Math.random
-): void {
-  if (state.status !== 'running') return;
-  const clampedDt = Math.min(dt, 0.05);
-  state.elapsed += clampedDt;
-  state.screenShake = Math.max(0, state.screenShake - clampedDt * 30);
+export function battleEntries(b: Battle): ReportEntry[] {
+  return b.units
+    .filter((u) => u.side === 'hero')
+    .map((u) => ({
+      heroId: u.heroId!,
+      classId: u.classId!,
+      level: u.level,
+      grade: u.grade,
+      bonusAtk: u.bonusAtk,
+      damage: Math.round(u.dmgDone),
+      healing: Math.round(u.healDone),
+      alive: u.alive,
+    }));
+}
 
-  updateParticlesAndText(state.particles, state.floatingTexts, clampedDt);
-  for (let i = state.lightningArcs.length - 1; i >= 0; i--) {
-    state.lightningArcs[i].life += clampedDt;
-    if (state.lightningArcs[i].life >= state.lightningArcs[i].maxLife) {
-      state.lightningArcs.splice(i, 1);
+const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
+const alive = (b: Battle, side: Unit['side']) => b.units.filter((u) => u.side === side && u.alive);
+
+function nearest(from: Unit, pool: Unit[]): Unit | null {
+  let best: Unit | null = null;
+  let bd = Infinity;
+  for (const u of pool) {
+    // Front-liners soak attention; sleeping packs are looked at last.
+    const taunt = u.side === 'hero' && u.classId && HERO_CLASSES[u.classId].rank === 0 ? -14 : 0;
+    const d = dist(from, u) + taunt + (u.awake ? 0 : 60);
+    if (d < bd) {
+      bd = d;
+      best = u;
     }
   }
+  return best;
+}
 
-  // 1. Spawn scheduled enemies from the RIGHT side of the dungeon corridor
-  while (state.spawnQueue.length > 0 && state.spawnQueue[0].time <= state.elapsed) {
-    const next = state.spawnQueue.shift()!;
-    const isBoss = !!ENEMIES[next.typeId].isBoss;
-    const spawnX = isBoss ? TABLE_WIDTH + 34 : TABLE_WIDTH + 18 + rng() * 38;
-    const spawnY = isBoss
-      ? (LANE_MIN_Y + LANE_MAX_Y) / 2
-      : LANE_MIN_Y + 18 + rng() * (LANE_MAX_Y - LANE_MIN_Y - 36);
-    const enemy = createEnemyEntity(next.typeId, state.wave, spawnX, spawnY);
-    state.enemies.push(enemy);
-    spawnBurstParticles(state.particles, TABLE_WIDTH - 14, spawnY, enemy.accentColor, isBoss ? 22 : 8, isBoss ? 170 : 85);
-    if (isBoss) {
-      state.bossEntered = true;
-      state.screenShake = Math.max(state.screenShake, 11);
-      pushFloatText(state.floatingTexts, TABLE_WIDTH - 180, spawnY - 46, `⚠️ ${enemy.nameKo} 출현!`, '#ff4d4d', 18);
+/** Center of the densest enemy cluster within `radius`. */
+function densest(pool: Unit[], radius: number): Unit | null {
+  let best: Unit | null = null;
+  let bn = -1;
+  for (const u of pool) {
+    const n = pool.filter((v) => dist(u, v) <= radius).length + (u.boss ? 2 : 0) + (u.awake ? 1 : 0);
+    if (n > bn) {
+      bn = n;
+      best = u;
     }
   }
+  return best;
+}
 
-  // 2. Global Magic Charm periodic effects
-  stepGlobalCharms(state, clampedDt, charms);
+export function stepBattle(b: Battle, dt: number, charms: CharmId[], rng: Rng = Math.random) {
+  if (b.done) return;
+  dt = Math.min(dt, 0.05);
+  b.time += dt;
+  stepFx(b, dt);
+  for (let i = b.beams.length - 1; i >= 0; i--) {
+    b.beams[i].life += dt;
+    if (b.beams[i].life > b.beams[i].maxLife) b.beams.splice(i, 1);
+  }
+  for (const u of b.units) {
+    u.swing = Math.max(0, u.swing - dt * 5);
+    u.flash = Math.max(0, u.flash - dt * 7);
+    if (!u.alive) u.deadT += dt;
+  }
 
-  const aliveHeroes = state.heroes.filter((h) => h.alive);
-  if (aliveHeroes.length === 0) {
-    state.status = 'defeat';
-    state.defeatReasonKo = '던전 원정대 영웅들이 모두 쓰러졌습니다!';
-    sound.waveDefeat();
+  if (b.result !== 'running') {
+    b.outro += dt;
+    for (const u of alive(b, b.result === 'won' ? 'hero' : 'enemy')) {
+      u.moving = b.result === 'won';
+      u.walk += dt * 9;
+      if (b.result === 'won') u.x += 26 * dt; // march on
+    }
+    if (b.outro > 1.5) b.done = true;
+    return;
+  }
+  if (b.time < INTRO) {
+    for (const u of alive(b, 'hero')) {
+      u.moving = true;
+      u.walk += dt * 9;
+      u.x += 12 * dt;
+    }
     return;
   }
 
-  const aliveEnemies = state.enemies.filter((e) => e.alive);
+  partyItems(b, dt, charms, rng);
+  const heroes = alive(b, 'hero');
+  const enemies = alive(b, 'enemy');
+  // Nobody may stall forever: after 45s the monsters keep getting angrier.
+  const rage = 1 + Math.max(0, b.time - 45) * 0.05;
 
-  // 3. Forward Camera Scroll — Party marches steadily deeper into the dungeon!
-  const anyCloseClash = aliveEnemies.some((e) => e.x < 420);
-  const anyBossActive = aliveEnemies.some((e) => e.isBoss && e.x < 560);
-  const marchSpeed =
-    aliveEnemies.length === 0
-      ? 150 // Fast forward sprint between packs!
-      : anyBossActive
-        ? 18 // Dramatic slow push during Boss showdown
-        : anyCloseClash
-          ? 42 // Steady forward pressure while clashing
-          : 118; // Brisk forward march toward approaching monsters!
-
-  state.isMarching = marchSpeed >= 35;
-  state.scrollX += marchSpeed * clampedDt;
-  state.distanceMeters += (marchSpeed * clampedDt) / 28;
-
-  // Footstep dust puffs while marching forward!
-  state.dustTimer -= clampedDt;
-  if (state.dustTimer <= 0 && marchSpeed >= 40) {
-    state.dustTimer = 0.14;
-    const walker = aliveHeroes[Math.floor(rng() * aliveHeroes.length)];
-    if (walker && walker.classId !== 'dragon') {
-      state.particles.push({
-        x: walker.x - 10,
-        y: walker.y + walker.radius * 0.75,
-        vx: -marchSpeed * 0.55 - rng() * 20,
-        vy: -12 - rng() * 14,
-        radius: 3 + rng() * 2.5,
-        color: '#a8a29e',
-        alpha: 0.55,
-        life: 0,
-        maxLife: 0.42,
-        kind: 'smoke',
-      });
-    }
-  }
-
-  // 4. Update Heroes — Stride forward, charge into monsters, hold formation behind vanguard!
-  for (const h of aliveHeroes) {
-    h.hitFlash = Math.max(0, h.hitFlash - clampedDt * 5);
-    h.attackFlash = Math.max(0, h.attackFlash - clampedDt * 6);
-    h.bardInspireTimer = Math.max(0, h.bardInspireTimer - clampedDt);
-    h.atkCooldown = Math.max(0, h.atkCooldown - clampedDt);
-
-    const def = HERO_CLASSES[h.classId];
-    const stats = getEffectiveHeroStats(h, charms, hacks);
-
-    let rageMult = 1;
-    if (h.feats.includes('berserker_rage')) {
-      const missingRatio = 1 - h.hp / Math.max(1, stats.maxHp);
-      rageMult = 1 + missingRatio * 0.6;
-    }
-
-    const target = findPreferredEnemy(h, aliveEnemies);
-
-    // Cleric heal priority when an ally is injured
-    if (h.classId === 'cleric' && h.atkCooldown <= 0) {
-      const injured = findMostInjuredAlly(aliveHeroes, 0.8);
-      if (injured) {
-        const healAmt = Math.round(stats.atk * 1.45);
-        injured.hp = Math.min(injured.maxHp, injured.hp + healAmt);
-        h.atkCooldown = 1 / (stats.atkSpd * rageMult);
-        h.attackFlash = 1;
-        spawnBurstParticles(state.particles, injured.x, injured.y, '#fef08a', 10, 90);
-        pushFloatText(state.floatingTexts, injured.x, injured.y - 28, `+${healAmt} HP`, '#4ade80', 13);
-        sound.heal();
-        if (target && Math.hypot(target.x - h.x, target.y - h.y) <= stats.range + 40) {
-          performHeroAttack(state, h, target, stats, rageMult, charms, rng, 0.75);
-        }
-        h.walkPhase += clampedDt * (marchSpeed > 30 ? 9 : 4);
+  for (const u of [...heroes, ...enemies]) {
+    if (!u.alive) continue;
+    stepStatus(b, u, dt, charms);
+    if (!u.alive || u.stun > 0) continue;
+    const foes = (u.side === 'hero' ? enemies : heroes).filter((f) => f.alive);
+    if (!foes.length) continue;
+    if (u.side === 'enemy' && !u.awake) {
+      if (b.time > 26 || heroes.some((h) => h.alive && dist(h, u) < 128)) wakePack(b, u.pack);
+      else {
+        u.moving = false;
         continue;
       }
     }
-
-    if (!target) {
-      // No enemies on screen yet: briskly march back toward ideal forward RPG formation!
-      const dx = h.formationX - h.x;
-      const dy = h.formationY - h.y;
-      const d = Math.hypot(dx, dy);
-      if (d > 4) {
-        const spd = Math.min(d / clampedDt, def.moveSpeed * 1.15);
-        h.x += (dx / d) * spd * clampedDt;
-        h.y += (dy / d) * spd * clampedDt;
-      }
-      h.facingAngle = 0;
-      h.isMoving = true;
-      h.walkPhase += clampedDt * 11.5;
-      continue;
-    }
-
-    const dx = target.x - h.x;
-    const dy = target.y - h.y;
-    const dist = Math.hypot(dx, dy);
-    h.facingAngle = Math.atan2(dy, dx);
-
-    // Effective side-scroll engagement range (generous so ranged heroes fire across corridor)
-    const engageRange = def.attackType === 'melee' ? stats.range + target.radius : Math.max(stats.range, 360);
-
-    if (dist > engageRange) {
-      // Charge forward rightwards into the dungeon toward the enemy!
-      const advanceSpd = def.attackType === 'melee' ? def.moveSpeed * 1.4 : def.moveSpeed * 0.95;
-      h.x += (dx / dist) * advanceSpd * clampedDt;
-      h.y += (dy / dist) * advanceSpd * 0.85 * clampedDt;
-      h.isMoving = true;
-      h.walkPhase += clampedDt * 11;
-    } else {
-      // In combat range — keep subtle forward momentum if corridor is scrolling, or attack!
-      if (def.attackType === 'melee' && dist > stats.range * 0.78) {
-        h.x += (dx / Math.max(1, dist)) * def.moveSpeed * 0.45 * clampedDt;
-        h.y += (dy / Math.max(1, dist)) * def.moveSpeed * 0.45 * clampedDt;
-      }
-      h.isMoving = state.isMarching;
-      h.walkPhase += clampedDt * (state.isMarching ? 7.5 : 3.2);
-
-      if (h.atkCooldown <= 0) {
-        performHeroAttack(state, h, target, stats, rageMult, charms, rng, 1.0);
-        h.atkCooldown = 1 / (stats.atkSpd * rageMult);
-        h.attackFlash = 1.0;
-
-        if (h.feats.includes('twin_spell') && rng() < 0.45) {
-          const secondTarget =
-            aliveEnemies.find((e) => e.alive && e.id !== target.id && Math.hypot(e.x - h.x, e.y - h.y) <= engageRange + 90) ||
-            target;
-          if (secondTarget.alive) {
-            performHeroAttack(state, h, secondTarget, stats, rageMult, charms, rng, 0.75);
-          }
-        }
-      }
-    }
-
-    // Clamp heroes cleanly inside the side-scroll dungeon belt floor
-    const maxForwardX = def.attackType === 'melee' ? TABLE_WIDTH - 95 : TABLE_WIDTH * 0.56;
-    h.x = Math.max(46, Math.min(maxForwardX, h.x));
-    h.y = Math.max(LANE_MIN_Y + 6, Math.min(LANE_MAX_Y - 6, h.y));
+    stepUnit(b, u, foes, dt, charms, rng, u.side === 'enemy' ? rage : 1);
   }
 
-  // Soft vertical/horizontal separation so party characters remain readable
-  for (let i = 0; i < aliveHeroes.length; i++) {
-    for (let j = i + 1; j < aliveHeroes.length; j++) {
-      const a = aliveHeroes[i];
-      const b = aliveHeroes[j];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const d = Math.hypot(dx, dy);
-      const minD = 32;
-      if (d < minD && d > 0.01) {
-        const push = (minD - d) * 0.22;
-        a.x -= (dx / d) * push * 0.6;
-        a.y -= (dy / d) * push;
-        b.x += (dx / d) * push * 0.6;
-        b.y += (dy / d) * push;
-      }
+  separate(heroes);
+  separate(enemies);
+  stepShots(b, dt, charms, rng);
+  stepMeteors(b, dt, charms, rng);
+
+  if (!alive(b, 'enemy').length) finish(b, 'won');
+  else if (!alive(b, 'hero').length) finish(b, 'lost');
+}
+
+function finish(b: Battle, result: 'won' | 'lost') {
+  b.result = result;
+  b.shots = [];
+  if (result === 'won') sound.waveVictory();
+  else sound.waveDefeat();
+}
+
+function wakePack(b: Battle, pack: number) {
+  for (const u of b.units) {
+    if (u.side !== 'enemy' || u.awake || u.pack !== pack) continue;
+    u.awake = true;
+    if (u.boss) {
+      b.shake = 8;
+      floatText(b, u.x, u.y - 40, ENEMIES[u.enemyId!].nameKo, '#ff6b6b', 2, 1.8);
     }
-  }
-
-  // 5. Update Enemies — Advance leftward from right dungeon depths toward advancing party!
-  for (const e of aliveEnemies) {
-    if (!e.alive) continue;
-    e.hitFlash = Math.max(0, e.hitFlash - clampedDt * 5);
-    e.attackFlash = Math.max(0, e.attackFlash - clampedDt * 6);
-    e.slowTimer = Math.max(0, e.slowTimer - clampedDt);
-    e.markedTimer = Math.max(0, e.markedTimer - clampedDt);
-    e.atkCooldown = Math.max(0, e.atkCooldown - clampedDt);
-    e.specialCooldown = Math.max(0, e.specialCooldown - clampedDt);
-
-    // Status DoT ticks
-    if (e.burnTimer > 0) {
-      e.burnTimer = Math.max(0, e.burnTimer - clampedDt);
-      damageEnemy(state, e, e.burnDps * clampedDt, null, false, charms, true);
-      if (!e.alive) continue;
-    }
-    if (e.poisonTimer > 0) {
-      e.poisonTimer = Math.max(0, e.poisonTimer - clampedDt);
-      const poisonDps = e.poisonStacks * (6 + state.wave * 1.4);
-      damageEnemy(state, e, poisonDps * clampedDt, null, false, charms, true);
-      if (e.poisonTimer <= 0) e.poisonStacks = 0;
-      if (!e.alive) continue;
-    }
-
-    // Boss special abilities
-    if (e.isBoss && e.specialCooldown <= 0 && aliveHeroes.length > 0 && e.x < TABLE_WIDTH - 40) {
-      triggerBossSpecial(state, e, aliveHeroes, charms, hacks);
-    }
-
-    const slowMult = e.slowTimer > 0 ? 0.58 : 1;
-    // Enemies are pulled slightly leftward by the party's forward camera march too!
-    const cameraPull = marchSpeed * 0.35;
-    const targetHero = findNearestHero(e.x, e.y, aliveHeroes);
-
-    if (targetHero) {
-      const dx = targetHero.x - e.x;
-      const dy = targetHero.y - e.y;
-      const dist = Math.hypot(dx, dy);
-
-      if (dist <= e.range + targetHero.radius + 8 && e.x < TABLE_WIDTH - 12) {
-        e.walkPhase += clampedDt * 4;
-        if (e.atkCooldown <= 0) {
-          e.atkCooldown = 1 / e.atkSpd;
-          e.attackFlash = 1.0;
-          if (e.ranged) {
-            const spd = 300;
-            state.projectiles.push({
-              id: nextUid('ep'),
-              fromHero: false,
-              sourceId: e.id,
-              x: e.x - e.radius * 0.6,
-              y: e.y - 8,
-              vx: (dx / Math.max(1, dist)) * spd,
-              vy: (dy / Math.max(1, dist)) * spd,
-              targetId: targetHero.id,
-              damage: e.atk,
-              isCrit: false,
-              color: e.accentColor,
-              radius: e.isBoss ? 7 : 5,
-              aoeRadius: 0,
-              kind: e.typeId === 'boss_beholder' ? 'beholder_ray' : 'enemy_bolt',
-              pierceLeft: 0,
-              hitIds: [],
-              life: 2.3,
-            });
-          } else {
-            damageHero(state, targetHero, e.atk, e, charms, hacks);
-          }
-        }
-      } else {
-        const dirX = dx / Math.max(1, dist);
-        const dirY = dy / Math.max(1, dist);
-        e.x += (Math.min(-0.35, dirX) * e.speed * slowMult - cameraPull) * clampedDt;
-        e.y += dirY * e.speed * 0.72 * slowMult * clampedDt;
-        e.walkPhase += clampedDt * 9.5;
-      }
-    } else {
-      e.x -= (e.speed * 1.3 * slowMult + cameraPull) * clampedDt;
-      e.walkPhase += clampedDt * 10;
-    }
-
-    e.y = Math.max(LANE_MIN_Y + 8, Math.min(LANE_MAX_Y - 8, e.y));
-
-    // Check left retreat border breach
-    if (e.x - e.radius <= RETREAT_LINE_X) {
-      state.status = 'defeat';
-      state.defeatReasonKo = `${e.nameKo}이(가) 아군 후방 진영까지 돌파했습니다!`;
-      sound.waveDefeat();
-      return;
-    }
-  }
-
-  // 6. Update Projectiles
-  stepProjectiles(state, clampedDt, charms, hacks);
-
-  // 7. Cleanup dead enemies
-  state.enemies = state.enemies.filter((e) => e.alive);
-
-  // 8. Victory check
-  if (state.spawnQueue.length === 0 && state.enemies.length === 0) {
-    state.status = 'victory';
-    const waveDef = getWaveDef(state.wave);
-    const bagBonus = charms.includes('bag_of_holding') ? 25 : 0;
-    state.goldEarned += waveDef.clearGold + bagBonus;
-    sound.waveVictory();
   }
 }
 
-function performHeroAttack(
-  state: BattleState,
-  h: HeroEntity,
-  target: EnemyEntity,
-  stats: ReturnType<typeof getEffectiveHeroStats>,
-  rageMult: number,
-  charms: CharmId[],
-  rng: () => number,
-  damageScale: number
-) {
-  const def = HERO_CLASSES[h.classId];
-  state.heroAttackCounts[h.id] = (state.heroAttackCounts[h.id] || 0) + 1;
-  const hitNumber = state.heroAttackCounts[h.id];
-
-  const isCrit = rng() < stats.crit;
-  let dmg = stats.atk * rageMult * damageScale * (isCrit ? stats.critMult : 1);
-
-  if (h.feats.includes('executioner') && target.hp / target.maxHp <= 0.4) {
-    dmg *= 1.55;
+function stepStatus(b: Battle, u: Unit, dt: number, charms: CharmId[]) {
+  u.stun = Math.max(0, u.stun - dt);
+  u.slow = Math.max(0, u.slow - dt);
+  u.mark = Math.max(0, u.mark - dt);
+  u.inspire = Math.max(0, u.inspire - dt);
+  if (u.knock) {
+    u.x += u.knock * dt * 8;
+    u.knock *= Math.pow(0.02, dt);
+    if (Math.abs(u.knock) < 0.4) u.knock = 0;
   }
-  if (h.feats.includes('giant_slayer') && (target.isBoss || target.maxHp >= 350)) {
-    dmg *= 1.45;
+  if (u.regen > 0) u.hp = Math.min(u.maxHp, u.hp + u.regen * dt);
+  if (u.burn > 0) {
+    u.burn -= dt;
+    hurt(b, u, u.burnDps * dt, null, false, charms, true);
+    if (Math.random() < dt * 9) burst(b, u.x, u.y - 8, '#ff8a2f', 1, 12, 'flame');
   }
+  if (u.poisonT > 0 && u.alive) {
+    u.poisonT -= dt;
+    hurt(b, u, u.poison * u.poisonDps * dt, null, false, charms, true);
+    if (u.poisonT <= 0) u.poison = 0;
+  }
+}
 
-  const applySlow = h.feats.includes('frost_bite');
-  const applyBurn = h.feats.includes('fireball_mastery') ? stats.atk * 0.3 : 0;
-  const applyPoison = h.feats.includes('venom_blade');
-  const applyMark = h.feats.includes('assassins_mark');
+function stepUnit(b: Battle, u: Unit, foes: Unit[], dt: number, charms: CharmId[], rng: Rng, rage: number) {
+  u.cd -= dt * (u.slow > 0 ? 0.65 : 1) * (u.inspire > 0 ? 1.25 : 1);
+  if (u.side === 'hero' || u.boss) u.mana = Math.min(1, u.mana + dt * MANA_PER_SEC * u.manaRate);
 
-  if (h.classId === 'bard' || h.feats.includes('contagious_inspiration')) {
-    const allies = state.heroes
-      .filter((a) => a.alive && a.id !== h.id && Math.hypot(a.x - h.x, a.y - h.y) <= 240)
-      .slice(0, h.classId === 'bard' ? 3 : 2);
-    for (const ally of allies) {
-      ally.bardInspireTimer = Math.max(ally.bardInspireTimer, 3.2);
+  if (u.volley > 0) {
+    u.volleyT -= dt;
+    if (u.volleyT <= 0) {
+      u.volley--;
+      u.volleyT = u.classId === 'ranger' ? 0.09 : 0.22;
+      volleyHit(b, u, foes, charms, rng);
     }
   }
 
-  const dx = target.x - h.x;
-  const dy = target.y - h.y;
-  const dist = Math.max(1, Math.hypot(dx, dy));
+  const target = nearest(u, foes)!;
+  const d = dist(u, target);
+  const reach = u.range + u.r + target.r;
 
+  if (u.mana >= 1 && d <= reach + 40) {
+    u.mana = 0;
+    if (u.side === 'hero') castSkill(b, u, foes, charms, rng);
+    else bossSkill(b, u, foes, charms, rng);
+    return;
+  }
+
+  // Melee units line up beside their target instead of standing on top of it.
+  const inReach = d <= reach && (u.range > 40 || Math.abs(u.y - target.y) < 15 + target.r);
+  if (inReach) {
+    u.moving = false;
+    if (u.cd <= 0) {
+      u.cd = 1 / u.atkSpd;
+      attack(b, u, target, foes, charms, rng, rage);
+      const twin = u.traits.filter((t) => t === 'twin_spell').length;
+      if (twin && rng() < 0.4 * twin && target.alive) attack(b, u, target, foes, charms, rng, rage);
+    }
+    return;
+  }
+  const speed = u.speed * (u.slow > 0 ? 0.6 : 1) * (u.side === 'hero' && !target.awake ? 1.25 : 1);
+  const dx = target.x - u.x - (u.range <= 40 ? (u.side === 'hero' ? 1 : -1) * (target.r + 4) : 0);
+  const dy = target.y - u.y;
+  const n = Math.max(1, Math.hypot(dx, dy));
+  u.x += (dx / n) * speed * dt;
+  u.y += (dy / n) * speed * dt * 0.8;
+  u.y = Math.max(4, Math.min(GROUND_DEPTH - 4, u.y));
+  u.moving = true;
+  u.walk += dt * 10;
+}
+
+const has = (u: Unit, t: TraitId) => u.traits.includes(t);
+const stacks = (u: Unit, t: TraitId) => u.traits.filter((x) => x === t).length;
+
+function power(u: Unit): number {
+  let p = u.atk + u.bloodlust;
+  if (u.inspire > 0) p *= 1.25;
+  if (has(u, 'berserker_rage')) p *= 1 + 0.6 * (1 - u.hp / u.maxHp);
+  return p;
+}
+
+function attack(b: Battle, u: Unit, target: Unit, foes: Unit[], charms: CharmId[], rng: Rng, scale: number) {
+  u.swing = 1;
+  u.hits++;
+  const crit = rng() < u.crit;
+  const dmg = power(u) * scale * (crit ? u.critMult : 1);
+
+  if (has(u, 'contagious_inspiration') && rng() < 0.25) {
+    alive(b, 'hero')
+      .filter((a) => a !== u)
+      .sort((p, q) => dist(p, u) - dist(q, u))
+      .slice(0, 2)
+      .forEach((a) => (a.inspire = Math.max(a.inspire, 3)));
+  }
+
+  if (u.side === 'enemy') {
+    const e = ENEMIES[u.enemyId!];
+    if (e.range > 40) shoot(b, u, target, u.enemyId === 'boss_beholder' ? 'ray' : 'bolt', dmg, crit, e.color);
+    else {
+      slash(b, target.x, target.y - 8, '#ffb4a8', 9, -1);
+      strike(b, u, target, dmg, crit, charms, rng);
+    }
+    return;
+  }
+
+  const def = HERO_CLASSES[u.classId!];
   if (def.attackType === 'melee') {
     sound.attackMelee();
-    if (isCrit) sound.critHit();
+    slash(b, target.x - 2, target.y - 8, crit ? '#ffd23f' : '#ffffff', u.classId === 'barbarian' ? 15 : 10, 1);
+    if (u.classId === 'barbarian') {
+      for (const f of foes) if (f !== target && f.alive && dist(f, target) < 22) strike(b, u, f, dmg * 0.6, crit, charms, rng);
+    }
+    if (u.classId === 'fighter' && !target.boss) target.knock += 1.6;
+    strike(b, u, target, dmg, crit, charms, rng);
+  } else {
+    if (def.attackType === 'fireball' || def.attackType === 'breath') sound.attackFireball();
+    else sound.attackBow();
+    shoot(b, u, target, def.attackType, dmg, crit, def.color);
+  }
+  if (has(u, 'divine_smite') && u.hits % 3 === 0) blast(b, u, target.x, target.y, 30, power(u) * 1.4, '#ffe9a8', charms, rng);
+}
 
-    if (h.classId === 'barbarian' && def.aoeRadius) {
-      spawnShockwaveRing(state.particles, h.x + 18, h.y - 6, '#ef4444', def.aoeRadius + 16);
-      for (const e of state.enemies) {
-        if (!e.alive) continue;
-        if (Math.hypot(e.x - h.x, e.y - h.y) <= def.aoeRadius + e.radius + 12) {
-          applyHitToEnemy(state, h, e, dmg, isCrit, stats, charms, applySlow, applyBurn, applyPoison, applyMark, false, rng);
-          // Knock monsters back rightward!
-          e.x = Math.min(TABLE_WIDTH - 24, e.x + (e.isBoss ? 6 : 22));
+const SHOT_SPEED: Record<Shot['kind'], number> = { arrow: 260, fireball: 150, holy: 190, note: 170, breath: 190, bolt: 130, ray: 300 };
+
+function shoot(b: Battle, u: Unit, target: Unit, kind: Shot['kind'], dmg: number, crit: boolean, color: string) {
+  const dir = u.side === 'hero' ? 1 : -1;
+  b.shots.push({
+    kind,
+    from: u,
+    target,
+    x: u.x + dir * (u.r + 3),
+    y: u.y - (u.classId === 'dragon' ? 15 : u.boss ? 18 : 7),
+    tx: target.x,
+    ty: target.y - 7,
+    speed: SHOT_SPEED[kind],
+    dmg,
+    crit,
+    aoe: kind === 'fireball' ? 22 : kind === 'breath' ? 28 : 0,
+    bounces: 2 * stacks(u, 'ricochet_shot'),
+    hit: [],
+    color,
+  });
+}
+
+function stepShots(b: Battle, dt: number, charms: CharmId[], rng: Rng) {
+  for (const s of b.shots) {
+    if (s.target.alive) {
+      s.tx = s.target.x;
+      s.ty = s.target.y - 7;
+    }
+    const dx = s.tx - s.x;
+    const dy = s.ty - s.y;
+    const d = Math.hypot(dx, dy);
+    const step = s.speed * dt;
+    if (d > step + 2) {
+      s.x += (dx / d) * step;
+      s.y += (dy / d) * step;
+      if ((s.kind === 'fireball' || s.kind === 'breath') && Math.random() < 0.6) burst(b, s.x, s.y, '#ff9a3d', 1, 14, 'flame');
+      continue;
+    }
+    s.dead = true;
+    if (s.aoe) {
+      ring(b, s.tx, s.ty, s.color, s.aoe);
+      burst(b, s.tx, s.ty, '#ff9a3d', 8, 70, 'flame');
+      const side = s.from.side === 'hero' ? 'enemy' : 'hero';
+      for (const f of alive(b, side)) if (dist(f, { x: s.tx, y: s.ty + 7 }) <= s.aoe + f.r) strike(b, s.from, f, s.dmg, s.crit, charms, rng);
+    } else if (s.target.alive) {
+      strike(b, s.from, s.target, s.dmg, s.crit, charms, rng);
+      burst(b, s.tx, s.ty, s.color, 4, 50);
+      if (s.bounces > 0) {
+        s.hit.push(s.target.id);
+        const next = nearest(s.target, alive(b, s.target.side).filter((f) => !s.hit.includes(f.id) && dist(f, s.target) < 70));
+        if (next) {
+          s.dead = false;
+          s.target = next;
+          s.bounces--;
+          s.dmg *= 0.8;
         }
       }
-    } else {
-      applyHitToEnemy(state, h, target, dmg, isCrit, stats, charms, applySlow, applyBurn, applyPoison, applyMark, false, rng);
-      if (h.classId === 'fighter') {
-        target.x = Math.min(TABLE_WIDTH - 24, target.x + (target.isBoss ? 3 : 12));
-      }
     }
-  } else {
-    const projSpeed =
-      h.classId === 'ranger'
-        ? 520
-        : h.classId === 'dragon'
-          ? 440
-          : h.classId === 'wizard'
-            ? 365
-            : 430;
-
-    const kind: Projectile['kind'] =
-      h.classId === 'wizard'
-        ? 'fireball'
-        : h.classId === 'dragon'
-          ? 'breath'
-          : h.classId === 'cleric'
-            ? 'holy'
-            : h.classId === 'bard'
-              ? 'note'
-              : 'arrow';
-
-    if (kind === 'fireball' || kind === 'breath') sound.attackFireball();
-    else sound.attackBow();
-
-    const ricochet = h.feats.includes('ricochet_shot') ? 2 : 0;
-
-    state.projectiles.push({
-      id: nextUid('hp'),
-      fromHero: true,
-      sourceId: h.id,
-      x: h.x + 14,
-      y: h.y - (h.classId === 'dragon' ? 36 : 12),
-      vx: (dx / dist) * projSpeed,
-      vy: (dy / dist) * projSpeed,
-      targetId: target.id,
-      damage: dmg,
-      isCrit,
-      color: def.accentColor,
-      radius: kind === 'breath' ? 15 : kind === 'fireball' ? 9 : 5,
-      aoeRadius: kind === 'breath' ? 98 : kind === 'fireball' ? (def.aoeRadius ?? 72) : 0,
-      kind,
-      pierceLeft: kind === 'breath' ? 4 : ricochet,
-      hitIds: [],
-      life: 1.9,
-      applySlow,
-      applyBurn: kind === 'breath' ? stats.atk * 0.4 : applyBurn,
-      applyPoison,
-      applyMark,
-      vampiricRatio: stats.vampiric,
-      undeadBonus: h.classId === 'cleric',
-    });
   }
+  b.shots = b.shots.filter((s) => !s.dead);
+}
 
-  if (h.feats.includes('divine_smite') && hitNumber % 3 === 0) {
-    spawnShockwaveRing(state.particles, target.x, target.y, '#fef08a', 88);
-    pushFloatText(state.floatingTexts, target.x, target.y - 34, '☀️ 신성 강타!', '#fde047', 14);
-    for (const e of state.enemies) {
-      if (e.alive && Math.hypot(e.x - target.x, e.y - target.y) <= 90 + e.radius) {
-        damageEnemy(state, e, stats.atk * 1.4, h, true, charms, false);
-      }
+function stepMeteors(b: Battle, dt: number, charms: CharmId[], rng: Rng) {
+  for (const m of b.meteors) {
+    m.t -= dt;
+    if (m.t > 0) continue;
+    b.shake = Math.max(b.shake, 6);
+    ring(b, m.x, m.y, '#fff3c0', m.aoe * 0.7, 0.3);
+    ring(b, m.x, m.y, '#ff8a2f', m.aoe * 1.15, 0.5);
+    burst(b, m.x, m.y - 4, '#ff7a2f', 22, 130, 'flame');
+    sound.attackFireball();
+    for (const f of alive(b, 'enemy')) {
+      if (dist(f, m) > m.aoe + f.r) continue;
+      if (m.from) strike(b, m.from, f, m.dmg, m.crit, charms, rng);
+      else hurt(b, f, m.dmg, null, false, charms);
     }
+  }
+  b.meteors = b.meteors.filter((m) => m.t > 0);
+}
+
+/** A direct hit: applies on-hit traits, lifesteal and crit riders, then damage. */
+function strike(b: Battle, u: Unit, target: Unit, dmg: number, crit: boolean, charms: CharmId[], rng: Rng) {
+  if (!target.alive) return;
+  if (u.classId === 'cleric' && target.undead) dmg *= 1.5;
+  if (has(u, 'executioner') && target.hp / target.maxHp <= 0.4) dmg *= 1 + 0.55 * stacks(u, 'executioner');
+  if (has(u, 'giant_slayer') && (target.boss || target.r >= 8)) dmg *= 1 + 0.45 * stacks(u, 'giant_slayer');
+  const dealt = hurt(b, target, dmg, u, crit, charms);
+  if (u.side !== 'hero') return;
+  if (u.vamp > 0 && u.alive) heal(b, u, u, dealt * u.vamp, true);
+  if (has(u, 'frost_bite')) target.slow = Math.max(target.slow, 2.5);
+  if (has(u, 'assassins_mark')) target.mark = 4;
+  if (has(u, 'venom_blade')) {
+    target.poison = Math.min(6 * stacks(u, 'venom_blade'), target.poison + 1);
+    target.poisonDps = Math.max(target.poisonDps, power(u) * 0.08);
+    target.poisonT = 4;
+  }
+  if (crit && has(u, 'fireball_mastery')) {
+    target.burn = 3;
+    target.burnDps = Math.max(target.burnDps, power(u) * 0.25);
+    blast(b, u, target.x, target.y, 24, power(u) * 0.7, '#ff8a2f', charms, rng, target);
+  }
+  if (u.range <= 40 && has(u, 'ricochet_shot')) {
+    const side = alive(b, 'enemy').find((f) => f !== target && dist(f, target) < 26);
+    if (side) hurt(b, side, dmg * 0.5, u, false, charms);
+  }
+  if (has(u, 'chain_lightning') && rng() < 0.3 * stacks(u, 'chain_lightning')) {
+    chain(b, u, target, power(u) * 0.6, 3, charms);
   }
 }
 
-function applyHitToEnemy(
-  state: BattleState,
-  attacker: HeroEntity,
-  target: EnemyEntity,
-  rawDamage: number,
-  isCrit: boolean,
-  stats: ReturnType<typeof getEffectiveHeroStats>,
-  charms: CharmId[],
-  applySlow: boolean,
-  applyBurn: number,
-  applyPoison: boolean,
-  applyMark: boolean,
-  undeadBonus: boolean,
-  rng: () => number
-) {
-  let dmg = rawDamage;
-  if (undeadBonus && target.isUndead) dmg *= 1.5;
-  if (target.markedTimer > 0) dmg *= 1.25;
-
-  const dealt = damageEnemy(state, target, dmg, attacker, isCrit, charms, false);
-
-  if (stats.vampiric > 0 && dealt > 0 && attacker.alive) {
-    attacker.hp = Math.min(attacker.maxHp, attacker.hp + dealt * stats.vampiric);
-  }
-
-  if (applySlow) target.slowTimer = Math.max(target.slowTimer, 2.5);
-  if (applyBurn > 0) {
-    target.burnTimer = Math.max(target.burnTimer, 3.0);
-    target.burnDps = Math.max(target.burnDps, applyBurn);
-  }
-  if (applyPoison) {
-    target.poisonStacks = Math.min(8, target.poisonStacks + 1);
-    target.poisonTimer = 4.0;
-  }
-  if (applyMark) {
-    target.markedTimer = 4.0;
-  }
-
-  if (isCrit && attacker.feats.includes('fireball_mastery')) {
-    spawnShockwaveRing(state.particles, target.x, target.y, '#fb923c', 75);
-    for (const e of state.enemies) {
-      if (e.alive && e.id !== target.id && Math.hypot(e.x - target.x, e.y - target.y) <= 75 + e.radius) {
-        damageEnemy(state, e, stats.atk * 0.75, attacker, false, charms, false);
-      }
-    }
-  }
-
-  if (isCrit && attacker.feats.includes('arcane_echo')) {
-    spawnShockwaveRing(state.particles, target.x, target.y, '#c084fc', 82);
-    for (const e of state.enemies) {
-      if (e.alive && e.id !== target.id && Math.hypot(e.x - target.x, e.y - target.y) <= 82 + e.radius) {
-        damageEnemy(state, e, stats.atk * 0.65, attacker, false, charms, false);
-      }
-    }
-  }
-
-  if (attacker.feats.includes('chain_lightning') && rng() < 0.35) {
-    triggerChainLightning(state, attacker, target, stats.atk * 0.55, 3, charms);
-  }
+function blast(b: Battle, u: Unit, x: number, y: number, r: number, dmg: number, color: string, charms: CharmId[], _rng: Rng, skip?: Unit) {
+  ring(b, x, y, color, r + 6);
+  for (const f of alive(b, 'enemy')) if (f !== skip && dist(f, { x, y }) <= r + f.r) hurt(b, f, dmg, u, false, charms);
 }
 
-function triggerChainLightning(
-  state: BattleState,
-  attacker: HeroEntity | null,
-  startEnemy: EnemyEntity,
-  damage: number,
-  jumps: number,
-  charms: CharmId[]
-) {
-  const visited = new Set<string>([startEnemy.id]);
-  const pts: { x: number; y: number }[] = [{ x: startEnemy.x, y: startEnemy.y - 10 }];
-  let current = startEnemy;
-
+function chain(b: Battle, u: Unit | null, from: Unit, dmg: number, jumps: number, charms: CharmId[]) {
+  const seen = [from.id];
+  const pts: [number, number][] = [[from.x, from.y - 8]];
+  let cur = from;
   for (let i = 0; i < jumps; i++) {
-    let next: EnemyEntity | null = null;
-    let bestD = 195;
-    for (const e of state.enemies) {
-      if (!e.alive || visited.has(e.id)) continue;
-      const d = Math.hypot(e.x - current.x, e.y - current.y);
-      if (d < bestD) {
-        bestD = d;
-        next = e;
-      }
-    }
+    const next = nearest(cur, alive(b, 'enemy').filter((f) => !seen.includes(f.id) && dist(f, cur) < 85));
     if (!next) break;
-    visited.add(next.id);
-    pts.push({ x: next.x, y: next.y - 10 });
-    damageEnemy(state, next, damage, attacker, false, charms, false);
-    current = next;
+    seen.push(next.id);
+    pts.push([next.x, next.y - 8]);
+    hurt(b, next, dmg, u, false, charms);
+    cur = next;
   }
-
-  if (pts.length >= 2) {
-    state.lightningArcs.push({ points: pts, color: '#38bdf8', life: 0, maxLife: 0.24 });
+  if (pts.length > 1) {
+    b.beams.push({ pts, color: '#8be9ff', life: 0, maxLife: 0.22 });
     sound.attackLightning();
   }
 }
 
-function damageEnemy(
-  state: BattleState,
-  e: EnemyEntity,
-  amount: number,
-  attacker: HeroEntity | null,
-  isCrit: boolean,
-  charms: CharmId[],
-  isDot: boolean
-): number {
-  if (!e.alive) return 0;
-  const dealt = Math.max(1, amount);
-  e.hp -= dealt;
-  if (!isDot) e.hitFlash = 1.0;
-  if (attacker) attacker.totalDamageDealt += dealt;
-
-  if (!isDot) {
-    pushFloatText(
-      state.floatingTexts,
-      e.x,
-      e.y - e.radius - 16,
-      isCrit ? `${Math.round(dealt)}!` : `${Math.round(dealt)}`,
-      isCrit ? '#ffd700' : '#f8fafc',
-      isCrit ? 15 : 11,
-      isCrit
-    );
+function heal(b: Battle, by: Unit, target: Unit, amount: number, quiet = false) {
+  const real = Math.min(amount, target.maxHp - target.hp);
+  if (real <= 0) return;
+  target.hp += real;
+  by.healDone += real;
+  if (!quiet) {
+    floatText(b, target.x, target.y - 20, `+${fmt(real)}`, '#7dff8a');
+    burst(b, target.x, target.y - 8, '#a8ffb0', 5, 30, 'star');
   }
+}
 
-  if (e.hp <= 0) {
-    e.alive = false;
-    state.killedCount += 1;
-    const goldMult = charms.includes('crown_of_greed') ? 1.35 : 1;
-    const drop = Math.max(1, Math.round(e.goldDrop * goldMult));
-    state.goldEarned += drop;
+export const fmt = (n: number) =>
+  n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${(n / 1e3).toFixed(0)}K` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : `${Math.round(n)}`;
 
-    spawnBurstParticles(state.particles, e.x, e.y - 8, e.accentColor, e.isBoss ? 34 : 12, e.isBoss ? 240 : 125);
-    if (e.isBoss) {
-      state.screenShake = Math.max(state.screenShake, 14);
-      spawnShockwaveRing(state.particles, e.x, e.y - 12, '#ffd700', 180);
-      pushFloatText(state.floatingTexts, e.x, e.y - 42, `🏆 ${e.nameKo} 처치! +${drop}G`, '#ffd700', 17);
+function hurt(b: Battle, u: Unit, amount: number, by: Unit | null, crit: boolean, charms: CharmId[], dot = false): number {
+  if (!u.alive) return 0;
+  let dmg = amount * (1 - u.dr) * (u.mark > 0 ? 1.25 : 1);
+  if (!u.awake) wakePack(b, u.pack);
+  if (u.shield > 0) {
+    const soak = Math.min(u.shield, dmg);
+    u.shield -= soak;
+    dmg -= soak;
+  }
+  const dealt = Math.min(u.hp, dmg);
+  u.hp -= dmg;
+  if (by) by.dmgDone += dealt;
+  if (!dot) {
+    u.flash = 1;
+    if (u.side === 'enemy') {
+      if (crit) {
+        floatText(b, u.x + (Math.random() - 0.5) * 10, u.y - u.r * 2 - 10, `${fmt(amount)}!`, '#ffd23f', 1.7, 0.8);
+        sound.critHit();
+      } else floatText(b, u.x + (Math.random() - 0.5) * 12, u.y - u.r * 2 - 6, fmt(amount), '#ffffff', 1, 0.6);
     }
+    if (by && u.side === 'hero' && by.alive && has(u, 'thorn_mail')) hurt(b, by, power(u) * 0.6 * stacks(u, 'thorn_mail'), u, false, charms);
+  }
+  if (u.hp > 0) return dealt;
 
-    if (attacker && attacker.alive) {
-      if (attacker.feats.includes('bloodlust')) {
-        attacker.killAtkBonus += 2;
-      }
-      if (attacker.feats.includes('holy_nova')) {
-        for (const ally of state.heroes) {
-          if (ally.alive && Math.hypot(ally.x - attacker.x, ally.y - attacker.y) <= 210) {
-            ally.hp = Math.min(ally.maxHp, ally.hp + ally.maxHp * 0.1);
-          }
-        }
-        spawnShockwaveRing(state.particles, attacker.x, attacker.y, '#fef08a', 90);
+  if (u.side === 'hero' && charms.includes('periapt_of_revival') && !u.revived) {
+    u.revived = true;
+    u.hp = u.maxHp * 0.5;
+    ring(b, u.x, u.y, '#ffe9a8', 40);
+    floatText(b, u.x, u.y - 24, '부활!', '#ffe9a8', 1.6);
+    sound.heal();
+    return dealt;
+  }
+  u.hp = 0;
+  u.alive = false;
+  burst(b, u.x, u.y - 6, u.side === 'enemy' ? ENEMIES[u.enemyId!].color : '#c9c6d8', u.boss ? 40 : 12, u.boss ? 150 : 70);
+  if (u.side === 'enemy') {
+    b.killed++;
+    b.gold += Math.max(1, Math.round(ENEMIES[u.enemyId!].gold * (charms.includes('crown_of_greed') ? 1.35 : 1)));
+    if (u.boss) {
+      b.shake = 12;
+      ring(b, u.x, u.y - 10, '#ffd23f', 90, 0.7);
+    }
+    if (by && by.alive) {
+      if (has(by, 'bloodlust')) by.bloodlust += by.level * stacks(by, 'bloodlust');
+      if (has(by, 'holy_nova')) {
+        ring(b, by.x, by.y, '#fff3c0', 40);
+        for (const a of alive(b, 'hero')) if (dist(a, by) < 70) heal(b, by, a, a.maxHp * 0.08 * stacks(by, 'holy_nova'), true);
       }
     }
+  } else {
+    floatText(b, u.x, u.y - 22, '쓰러짐…', '#ff8a8a', 1.1, 1.2);
   }
   return dealt;
 }
 
-function damageHero(
-  state: BattleState,
-  h: HeroEntity,
-  rawDamage: number,
-  sourceEnemy: EnemyEntity | null,
-  charms: CharmId[],
-  hacks: HackId[]
-) {
-  if (!h.alive) return;
-  const stats = getEffectiveHeroStats(h, charms, hacks);
-  let dmg = Math.max(1, Math.round(rawDamage * (1 - stats.dmgReduction)));
-  h.hitFlash = 1.0;
+// ------------------------------------------------------------------ skills
 
-  if (h.shield > 0) {
-    const absorbed = Math.min(h.shield, dmg);
-    h.shield -= absorbed;
-    dmg -= absorbed;
-  }
+function shout(b: Battle, u: Unit, text: string, color: string) {
+  floatText(b, u.x, u.y - (u.boss ? 44 : u.classId === 'dragon' ? 34 : 26), text, color, 1.4, 1.1);
+}
 
-  h.hp -= dmg;
+function castSkill(b: Battle, u: Unit, foes: Unit[], charms: CharmId[], rng: Rng) {
+  const def = HERO_CLASSES[u.classId!];
+  const p = power(u);
+  u.swing = 1;
+  shout(b, u, def.skillKo, def.color);
+  if (has(u, 'arcane_echo')) u.mana = 0.45 * stacks(u, 'arcane_echo');
+  const party = alive(b, 'hero');
 
-  if (sourceEnemy && sourceEnemy.alive && h.feats.includes('thorn_mail')) {
-    damageEnemy(state, sourceEnemy, stats.atk * 0.55, h, false, charms, false);
-  }
-
-  if (h.hp <= 0) {
-    if (charms.includes('periapt_of_revival') && !h.revivedThisWave) {
-      h.revivedThisWave = true;
-      h.hp = Math.round(h.maxHp * 0.5);
-      spawnShockwaveRing(state.particles, h.x, h.y - 8, '#fef08a', 85);
-      pushFloatText(state.floatingTexts, h.x, h.y - 34, '🕊️ 부활!', '#fef08a', 15);
-      sound.heal();
-      return;
+  switch (u.classId) {
+    case 'fighter':
+      u.shield += Math.round(u.maxHp * 0.25);
+      ring(b, u.x + 10, u.y - 6, '#9cc4ff', 42);
+      for (const f of foes) {
+        if (dist(f, u) > 40 + f.r) continue;
+        if (!f.boss) f.knock += 5;
+        f.stun = Math.max(f.stun, f.boss ? 0.4 : 1.2);
+        strike(b, u, f, p * 1.6, false, charms, rng);
+      }
+      break;
+    case 'ranger':
+      u.volley = 6;
+      u.volleyT = 0;
+      break;
+    case 'wizard': {
+      const c = densest(foes, 34);
+      if (c) b.meteors.push({ x: c.x, y: c.y, t: 0.55, dmg: p * 3.4, aoe: 38, from: u, crit: rng() < u.crit });
+      break;
     }
-
-    h.hp = 0;
-    h.alive = false;
-    spawnBurstParticles(state.particles, h.x, h.y - 8, HERO_CLASSES[h.classId].color, 16, 150);
-    pushFloatText(state.floatingTexts, h.x, h.y - 26, `${HERO_CLASSES[h.classId].nameKo} 쓰러짐!`, '#f87171', 13);
+    case 'rogue': {
+      const mark = [...foes].filter((f) => f.awake).sort((x, y) => y.range - x.range || x.hp - y.hp)[0] ?? foes[0];
+      burst(b, u.x, u.y - 6, '#4c4866', 10, 50, 'puff');
+      u.x = mark.x + mark.r + 9;
+      u.y = Math.max(4, Math.min(GROUND_DEPTH - 4, mark.y));
+      burst(b, u.x, u.y - 6, '#4c4866', 10, 50, 'puff');
+      for (let i = 0; i < 3; i++) {
+        slash(b, mark.x + (i - 1) * 4, mark.y - 8 - i * 3, '#ffb35c', 12, i % 2 ? 1 : -1);
+        strike(b, u, mark, p * 1.1 * u.critMult, true, charms, rng);
+      }
+      break;
+    }
+    case 'cleric':
+      ring(b, u.x, u.y, '#fff3c0', 90, 0.6);
+      sound.heal();
+      for (const a of party) heal(b, u, a, p * 1.8 + a.maxHp * 0.1);
+      break;
+    case 'barbarian':
+      u.volley = 3;
+      u.volleyT = 0;
+      break;
+    case 'bard':
+      ring(b, u.x, u.y, '#ffb3d9', 100, 0.6);
+      sound.heroBump(6);
+      for (const a of party) a.inspire = Math.max(a.inspire, 5);
+      break;
+    case 'dragon':
+      b.shake = Math.max(b.shake, 5);
+      sound.attackFireball();
+      for (let i = 0; i < 26; i++) burst(b, u.x + 16 + i * 5, u.y - 12 + (Math.random() - 0.5) * (8 + i * 1.6), i % 3 ? '#ff7a2f' : '#ffd23f', 2, 40, 'flame');
+      for (const f of foes) {
+        if (f.x < u.x - 10 || f.x > u.x + 150) continue;
+        f.burn = 3;
+        f.burnDps = Math.max(f.burnDps, p * 0.3);
+        strike(b, u, f, p * 1.9, false, charms, rng);
+      }
+      break;
   }
 }
 
-function triggerBossSpecial(
-  state: BattleState,
-  boss: EnemyEntity,
-  aliveHeroes: HeroEntity[],
-  charms: CharmId[],
-  hacks: HackId[]
-) {
-  boss.specialCooldown = ENEMIES[boss.typeId].specialCooldown ?? 5.5;
+function volleyHit(b: Battle, u: Unit, foes: Unit[], charms: CharmId[], rng: Rng) {
+  const live = foes.filter((f) => f.alive);
+  if (!live.length) return;
+  u.swing = 1;
+  const crit = rng() < u.crit;
+  const dmg = power(u) * (crit ? u.critMult : 1);
+  if (u.classId === 'ranger') {
+    const near = live.filter((f) => dist(f, u) < u.range + 40);
+    const target = near[Math.floor(rng() * near.length)] ?? nearest(u, live)!;
+    shoot(b, u, target, 'arrow', dmg * 0.75, crit, '#b6ffb0');
+    sound.attackBow();
+  } else {
+    slash(b, u.x, u.y - 6, '#ff8a7a', 26, u.volley % 2 ? 1 : -1);
+    ring(b, u.x, u.y - 4, '#ff8a7a', 34, 0.25);
+    sound.attackMelee();
+    for (const f of live) if (dist(f, u) < 34 + f.r) strike(b, u, f, dmg * 1.1, crit, charms, rng);
+  }
+}
 
-  if (boss.typeId === 'boss_owlbear') {
-    spawnShockwaveRing(state.particles, boss.x - 24, boss.y, '#fbbf24', 155);
-    pushFloatText(state.floatingTexts, boss.x, boss.y - 54, '🐻 오울베어 대지 강타!', '#fbbf24', 15);
-    state.screenShake = Math.max(state.screenShake, 8);
-    for (const h of aliveHeroes) {
-      if (Math.hypot(h.x - boss.x, h.y - boss.y) <= 170) {
-        damageHero(state, h, boss.atk * 1.15, boss, charms, hacks);
+function bossSkill(b: Battle, u: Unit, heroes: Unit[], charms: CharmId[], rng: Rng) {
+  u.swing = 1;
+  b.shake = Math.max(b.shake, 6);
+  switch (u.enemyId) {
+    case 'boss_owlbear':
+      shout(b, u, '대지 강타!', '#ffcf7a');
+      ring(b, u.x - 10, u.y, '#ffcf7a', 62, 0.5);
+      for (const h of heroes) {
+        if (dist(h, u) > 62) continue;
+        h.stun = 0.9;
+        h.knock -= 5;
+        hurt(b, h, u.atk * 1.2, u, false, charms);
       }
+      break;
+    case 'boss_beholder': {
+      shout(b, u, '삼중 안광!', '#e6b3ff');
+      const colors = ['#ff6b6b', '#8be9ff', '#b6ff7a'];
+      [...heroes]
+        .sort(() => rng() - 0.5)
+        .slice(0, 3)
+        .forEach((h, i) => {
+          b.beams.push({ pts: [[u.x - 10, u.y - 26], [h.x, h.y - 8]], color: colors[i], life: 0, maxLife: 0.4 });
+          h.slow = 3;
+          hurt(b, h, u.atk * 1.5, u, false, charms);
+        });
+      sound.attackLightning();
+      break;
     }
-  } else if (boss.typeId === 'boss_beholder') {
-    pushFloatText(state.floatingTexts, boss.x, boss.y - 58, '👁️ 비홀더 삼중 안광!', '#e879f9', 15);
-    const targets = aliveHeroes.slice(0, 3);
-    for (const h of targets) {
-      state.lightningArcs.push({
-        points: [{ x: boss.x - 16, y: boss.y - 16 }, { x: h.x, y: h.y - 12 }],
-        color: '#e879f9',
-        life: 0,
-        maxLife: 0.34,
+    case 'boss_lich': {
+      shout(b, u, '망자 소환!', '#8be9ff');
+      const scale = enemyScale('skeleton', b.wave);
+      for (const side of [-1, 1]) {
+        const e = ENEMIES.skeleton;
+        b.units.push(
+          blankUnit({
+            side: 'enemy',
+            enemyId: 'skeleton',
+            undead: true,
+            pack: u.pack,
+            x: u.x - 34,
+            y: Math.max(6, Math.min(GROUND_DEPTH - 6, u.y + side * 24)),
+            r: e.r,
+            maxHp: e.hp * 5 * scale.hp,
+            atk: e.atk * 3.5 * scale.atk,
+            atkSpd: e.atkSpd,
+            range: e.range,
+            speed: e.speed,
+          })
+        );
+        b.maxEnemyHp += e.hp * 5 * scale.hp;
+        b.total++;
+        burst(b, u.x - 34, u.y + side * 24, '#8be9ff', 12, 60, 'puff');
+      }
+      break;
+    }
+    case 'boss_tiamat':
+      shout(b, u, '오색 브레스!', '#ff8a5c');
+      sound.attackFireball();
+      ['#ffffff', '#6b6b8a', '#ff5d3d', '#4aa8ff', '#6be36b'].forEach((c, i) => {
+        for (let k = 0; k < 12; k++) burst(b, u.x - 26 - k * 9, u.y - 30 + i * 9 + (Math.random() - 0.5) * k * 2, c, 2, 40, 'flame');
       });
-      damageHero(state, h, boss.atk * 0.9, boss, charms, hacks);
+      for (const h of heroes) if (h.x > u.x - 150) hurt(b, h, u.atk * 1.1, u, false, charms);
+      break;
+  }
+}
+
+function partyItems(b: Battle, dt: number, charms: CharmId[], rng: Rng) {
+  const foes = alive(b, 'enemy').filter((e) => e.awake);
+  if (!foes.length) return;
+  // Item damage follows the party's strength so it stays relevant all run.
+  const base = alive(b, 'hero').reduce((s, h) => s + h.atk, 0) * 0.55 + 20;
+  if (charms.includes('necklace_of_fireballs') && (b.timers.fireball -= dt) <= 0) {
+    b.timers.fireball = 4;
+    const c = densest(foes, 30)!;
+    b.meteors.push({ x: c.x, y: c.y, t: 0.5, dmg: base * 1.5, aoe: 32, from: null, crit: false });
+  }
+  if (charms.includes('wand_of_lightning') && (b.timers.bolt -= dt) <= 0) {
+    b.timers.bolt = 5;
+    for (const e of [...foes].sort((p, q) => q.hp - p.hp).slice(0, 3)) {
+      b.beams.push({ pts: [[e.x + 14, e.y - 120], [e.x - 6, e.y - 60], [e.x + 5, e.y - 34], [e.x, e.y - 6]], color: '#8be9ff', life: 0, maxLife: 0.3 });
+      hurt(b, e, base * 1.6, null, true, charms);
     }
     sound.attackLightning();
-  } else if (boss.typeId === 'boss_lich') {
-    pushFloatText(state.floatingTexts, boss.x, boss.y - 56, '💀 아크 리치: 망자 소환!', '#38bdf8', 15);
-    for (let i = -1; i <= 1; i += 2) {
-      const sx = Math.max(360, boss.x - 42);
-      const sy = Math.max(LANE_MIN_Y + 14, Math.min(LANE_MAX_Y - 14, boss.y + i * 48));
-      state.enemies.push(createEnemyEntity('skeleton', state.wave, sx, sy));
-      spawnBurstParticles(state.particles, sx, sy, '#7dd3fc', 10, 100);
+  }
+  if (charms.includes('scroll_of_frost') && (b.timers.frost -= dt) <= 0) {
+    b.timers.frost = 6;
+    for (const e of foes) {
+      e.slow = Math.max(e.slow, 2.5);
+      burst(b, e.x, e.y - 8, '#c9f3ff', 5, 30, 'star');
     }
-  } else if (boss.typeId === 'boss_tiamat') {
-    pushFloatText(state.floatingTexts, boss.x, boss.y - 62, '🐉 티아맷 화염 브레스!', '#ff4d2e', 16);
-    spawnShockwaveRing(state.particles, boss.x - 60, boss.y - 10, '#ff4d2e', 220);
-    state.screenShake = Math.max(state.screenShake, 12);
-    sound.attackFireball();
-    for (const h of aliveHeroes) {
-      if (Math.hypot(h.x - boss.x, h.y - boss.y) <= 265) {
-        damageHero(state, h, boss.atk * 1.05, boss, charms, hacks);
-      }
+  }
+  void rng;
+}
+
+function separate(units: Unit[]) {
+  for (let i = 0; i < units.length; i++) {
+    for (let j = i + 1; j < units.length; j++) {
+      const a = units[i];
+      const c = units[j];
+      if (!a.alive || !c.alive) continue;
+      const dx = c.x - a.x;
+      const dy = (c.y - a.y) * 1.3;
+      const d = Math.hypot(dx, dy) || 0.1;
+      const min = a.r + c.r + 2;
+      if (d >= min) continue;
+      const push = (min - d) * 0.12;
+      const wa = c.boss ? 1.8 : a.boss ? 0.2 : 1;
+      a.x -= (dx / d) * push * wa;
+      a.y -= (dy / d) * push * wa;
+      c.x += (dx / d) * push * (2 - wa);
+      c.y += (dy / d) * push * (2 - wa);
+      a.y = Math.max(4, Math.min(GROUND_DEPTH - 4, a.y));
+      c.y = Math.max(4, Math.min(GROUND_DEPTH - 4, c.y));
     }
   }
 }
 
-function stepGlobalCharms(state: BattleState, dt: number, charms: CharmId[]) {
-  const aliveEnemies = state.enemies.filter((e) => e.alive && e.x < TABLE_WIDTH + 10);
-  if (aliveEnemies.length === 0) return;
-
-  if (charms.includes('necklace_of_fireballs')) {
-    state.charmFireballTimer -= dt;
-    if (state.charmFireballTimer <= 0) {
-      state.charmFireballTimer = 4.5;
-      const target = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
-      const dmg = 55 + state.wave * 18;
-      spawnShockwaveRing(state.particles, target.x, target.y, '#fb923c', 105);
-      spawnBurstParticles(state.particles, target.x, target.y, '#f97316', 18, 170, 'flame');
-      pushFloatText(state.floatingTexts, target.x, target.y - 34, '☄️ 화염구 목걸이!', '#fb923c', 14);
-      sound.attackFireball();
-      for (const e of aliveEnemies) {
-        if (Math.hypot(e.x - target.x, e.y - target.y) <= 105 + e.radius) {
-          damageEnemy(state, e, dmg, null, false, charms, false);
-        }
-      }
-    }
-  }
-
-  if (charms.includes('wand_of_lightning')) {
-    state.charmLightningTimer -= dt;
-    if (state.charmLightningTimer <= 0) {
-      state.charmLightningTimer = 5.5;
-      const sorted = [...aliveEnemies].sort((a, b) => b.hp - a.hp).slice(0, 3);
-      const dmg = 62 + state.wave * 20;
-      const pts = sorted.map((e) => ({ x: e.x, y: e.y - 10 }));
-      if (pts.length > 0) {
-        state.lightningArcs.push({
-          points: [{ x: pts[0].x, y: 20 }, ...pts],
-          color: '#38bdf8',
-          life: 0,
-          maxLife: 0.35,
-        });
-        sound.attackLightning();
-        for (const e of sorted) {
-          damageEnemy(state, e, dmg, null, true, charms, false);
-        }
-      }
-    }
-  }
-
-  if (charms.includes('scroll_of_frost')) {
-    state.charmFrostTimer -= dt;
-    if (state.charmFrostTimer <= 0) {
-      state.charmFrostTimer = 6.0;
-      for (const e of aliveEnemies) {
-        e.slowTimer = Math.max(e.slowTimer, 2.5);
-      }
-      pushFloatText(state.floatingTexts, TABLE_WIDTH / 2, 165, '🧊 서리 폭풍 주문서! 전체 빙결!', '#7dd3fc', 15);
-    }
-  }
-}
-
-function stepProjectiles(
-  state: BattleState,
-  dt: number,
-  charms: CharmId[],
-  hacks: HackId[]
-) {
-  for (let i = state.projectiles.length - 1; i >= 0; i--) {
-    const p = state.projectiles[i];
-    p.life -= dt;
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-
-    if (p.life <= 0 || p.x < -20 || p.x > TABLE_WIDTH + 60 || p.y < 0 || p.y > 540) {
-      state.projectiles.splice(i, 1);
-      continue;
-    }
-
-    if (p.fromHero) {
-      const attacker = state.heroes.find((h) => h.id === p.sourceId) || null;
-      const stats = attacker ? getEffectiveHeroStats(attacker, charms, hacks) : null;
-
-      let hitEnemy: EnemyEntity | null = null;
-      for (const e of state.enemies) {
-        if (!e.alive || p.hitIds.includes(e.id)) continue;
-        if (Math.hypot(e.x - p.x, (e.y - 8) - p.y) <= e.radius + p.radius + 8) {
-          hitEnemy = e;
-          break;
-        }
-      }
-
-      if (hitEnemy) {
-        p.hitIds.push(hitEnemy.id);
-        if (p.aoeRadius > 0) {
-          spawnShockwaveRing(state.particles, p.x, p.y, p.color, p.aoeRadius);
-          spawnBurstParticles(state.particles, p.x, p.y, p.color, 12, 130, 'flame');
-          for (const e of state.enemies) {
-            if (!e.alive) continue;
-            if (Math.hypot(e.x - p.x, e.y - p.y) <= p.aoeRadius + e.radius) {
-              if (attacker && stats) {
-                applyHitToEnemy(
-                  state,
-                  attacker,
-                  e,
-                  p.damage,
-                  p.isCrit,
-                  stats,
-                  charms,
-                  !!p.applySlow,
-                  p.applyBurn ?? 0,
-                  !!p.applyPoison,
-                  !!p.applyMark,
-                  !!p.undeadBonus,
-                  Math.random
-                );
-              } else {
-                damageEnemy(state, e, p.damage, null, p.isCrit, charms, false);
-              }
-            }
-          }
-        } else if (attacker && stats) {
-          applyHitToEnemy(
-            state,
-            attacker,
-            hitEnemy,
-            p.damage,
-            p.isCrit,
-            stats,
-            charms,
-            !!p.applySlow,
-            p.applyBurn ?? 0,
-            !!p.applyPoison,
-            !!p.applyMark,
-            !!p.undeadBonus,
-            Math.random
-          );
-        }
-
-        if (p.pierceLeft > 0) {
-          p.pierceLeft -= 1;
-          const next = state.enemies.find(
-            (e) => e.alive && !p.hitIds.includes(e.id) && Math.hypot(e.x - p.x, e.y - p.y) <= 230
-          );
-          if (next) {
-            const spd = Math.hypot(p.vx, p.vy);
-            const dx = next.x - p.x;
-            const dy = next.y - p.y;
-            const d = Math.max(1, Math.hypot(dx, dy));
-            p.vx = (dx / d) * spd;
-            p.vy = (dy / d) * spd;
-          }
-        } else {
-          state.projectiles.splice(i, 1);
-        }
-      }
-    } else {
-      for (const h of state.heroes) {
-        if (!h.alive) continue;
-        if (Math.hypot(h.x - p.x, (h.y - 10) - p.y) <= h.radius + p.radius + 4) {
-          const source = state.enemies.find((e) => e.id === p.sourceId) || null;
-          damageHero(state, h, p.damage, source, charms, hacks);
-          spawnBurstParticles(state.particles, p.x, p.y, p.color, 6, 80);
-          state.projectiles.splice(i, 1);
-          break;
-        }
-      }
-    }
-  }
-}
-
-function findPreferredEnemy(h: HeroEntity, enemies: EnemyEntity[]): EnemyEntity | null {
-  let best: EnemyEntity | null = null;
-  let bestScore = Infinity;
-  for (const e of enemies) {
-    if (!e.alive) continue;
-    // Prefer closest enemies already visible in corridor, prioritizing frontmost threat
-    const d = Math.hypot(e.x - h.x, (e.y - h.y) * 1.15);
-    const score = d + (e.x > TABLE_WIDTH ? 160 : 0);
-    if (score < bestScore) {
-      bestScore = score;
-      best = e;
-    }
-  }
-  return best;
-}
-
-function findNearestHero(x: number, y: number, heroes: HeroEntity[]): HeroEntity | null {
-  let best: HeroEntity | null = null;
-  let bestScore = Infinity;
-  for (const h of heroes) {
-    if (!h.alive) continue;
-    // Tanks (frontline) naturally draw aggro slightly more than backline!
-    const rankWeight = getFormationRank(h.classId) === 'front' ? -36 : 0;
-    const d = Math.hypot(h.x - x, h.y - y) + rankWeight;
-    if (d < bestScore) {
-      bestScore = d;
-      best = h;
-    }
-  }
-  return best;
-}
-
-function findMostInjuredAlly(heroes: HeroEntity[], threshold: number): HeroEntity | null {
-  let worst: HeroEntity | null = null;
-  let worstRatio = threshold;
-  for (const h of heroes) {
-    if (!h.alive) continue;
-    const ratio = h.hp / Math.max(1, h.maxHp);
-    if (ratio < worstRatio) {
-      worstRatio = ratio;
-      worst = h;
-    }
-  }
-  return worst;
-}
+export const unitName = (u: Unit) => (u.classId ? heroName(u.classId, u.level) : ENEMIES[u.enemyId!].nameKo);

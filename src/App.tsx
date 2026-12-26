@@ -1,602 +1,356 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HeroIcon } from './components/HeroIcon';
-import { Sidebar } from './components/Sidebar';
-import { SlotMachine } from './components/SlotMachine';
-import { TableCanvas } from './components/TableCanvas';
+import React, { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import {
   CodexModal,
-  FeatChoiceModal,
+  EndModal,
+  HackModal,
+  MergeModal,
+  Modal,
+  PatternsModal,
+  ScoutModal,
   ShopModal,
   TitleScreen,
-} from './components/UpgradeModals';
-import { HERO_CLASSES } from './data/classes';
-import { nextUid } from './data/patterns';
-import { ALL_CHARMS, ALL_HACKS, CHARMS, HACKS } from './data/upgrades';
-import { getRegionForWave, getWaveDef } from './data/waves';
+} from './components/Modals';
+import { BattleBar, HeroCard, ItemSlots, Report, TopBar } from './components/Panels';
 import { sound } from './engine/audio';
-import { BattleState, createBattleState } from './engine/battle';
-import {
-  BounceSimulationState,
-  createBounceState,
-  launchHeroOntoTable,
-  triggerSacrificeBlast,
-} from './engine/physics';
-import {
-  CharmId,
-  D20Event,
-  FeatDef,
-  GamePhase,
-  HackId,
-  HeroEntity,
-  PendingMergeChoice,
-  QueuedHero,
-  ShopItem,
-  SlotSpinResult,
-} from './types/game';
+import { createCamera, drawField, NPC_POS } from './engine/fieldRenderer';
+import * as R from './engine/run';
+import { drawSlot } from './engine/slotRenderer';
+import { MAX_AIM, TABLE_H, TABLE_W } from './engine/table';
+import { drawTable, TableUi } from './engine/tableRenderer';
 
-const INITIAL_GOLD = 35;
-const INITIAL_HEARTS = 3;
-const REROLL_COST = 20;
-const SHOP_REFRESH_COST = 15;
-
-function generateShopItems(ownedHacks: HackId[], ownedCharms: CharmId[]): ShopItem[] {
-  const availHacks = ALL_HACKS.filter((h) => !ownedHacks.includes(h.id));
-  const availCharms = ALL_CHARMS.filter((c) => !ownedCharms.includes(c.id));
-
-  const shuffle = <T,>(arr: T[]): T[] => [...arr].sort(() => Math.random() - 0.5);
-  const pickedHacks = shuffle(availHacks).slice(0, 2);
-  const pickedCharms = shuffle(availCharms).slice(0, 2);
-
-  return [
-    ...pickedHacks.map((h): ShopItem => ({ kind: 'hack', id: h.id, purchased: false })),
-    ...pickedCharms.map((c): ShopItem => ({ kind: 'charm', id: c.id, purchased: false })),
-  ];
-}
+const STAGE_W = 1280;
+const STAGE_H = 720;
+type Panel = 'shop' | 'scout' | 'patterns' | 'codex' | 'menu' | null;
 
 export default function App() {
-  const [phase, setPhase] = useState<GamePhase>('TITLE');
-  const [wave, setWave] = useState<number>(1);
-  const [hearts, setHearts] = useState<number>(INITIAL_HEARTS);
-  const [gold, setGold] = useState<number>(INITIAL_GOLD);
-  const [freeSpinsLeft, setFreeSpinsLeft] = useState<number>(1);
-  const [hacks, setHacks] = useState<HackId[]>([]);
-  const [charms, setCharms] = useState<CharmId[]>([]);
-  const [queuedHeroes, setQueuedHeroes] = useState<QueuedHero[]>([]);
-  const [heroesSnapshot, setHeroesSnapshot] = useState<HeroEntity[]>([]);
-  const [selectedHeroId, setSelectedHeroId] = useState<string | null>(null);
-  const [pendingMerges, setPendingMerges] = useState<PendingMergeChoice[]>([]);
-  const [d20Banner, setD20Banner] = useState<D20Event | null>(null);
-  const [shopItems, setShopItems] = useState<ShopItem[]>([]);
-  const [battleSpeed, setBattleSpeed] = useState<1 | 2>(1);
-  const [muted, setMuted] = useState<boolean>(false);
-  const [showCodex, setShowCodex] = useState<boolean>(false);
-  const [hasLaunchedThisWave, setHasLaunchedThisWave] = useState<boolean>(false);
-  const [battleHud, setBattleHud] = useState({ killed: 0, total: 0, aliveHeroes: 0, distanceMeters: 0 });
-  const [retryNotice, setRetryNotice] = useState<string | null>(null);
-  const [endlessUnlocked, setEndlessUnlocked] = useState<boolean>(false);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const runRef = useRef<R.Run>(null as unknown as R.Run);
+  if (!runRef.current) runRef.current = R.newRun();
+  const [saved, setSaved] = useState(() => R.loadRun());
+  const [screen, setScreen] = useState<'title' | 'game'>('title');
+  const [panel, setPanel] = useState<Panel>(null);
+  const [muted, setMuted] = useState(false);
+  const [fullPower, setFullPower] = useState(false);
+  const [scale, setScale] = useState(1);
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const [sacrificing, setSacrificing] = useState(false);
 
-  const bounceRef = useRef<BounceSimulationState>(createBounceState([]));
-  const battleRef = useRef<BattleState | null>(null);
+  const fieldRef = useRef<HTMLCanvasElement>(null);
+  const slotRef = useRef<HTMLCanvasElement>(null);
+  const tableRef = useRef<HTMLCanvasElement>(null);
+  const camRef = useRef(createCamera());
+  const uiRef = useRef<TableUi>({ aim: null, sacrificing: false, hoverId: null });
+  const dragRef = useRef<{ x: number; y: number } | null>(null);
+  const pausedRef = useRef(false);
 
-  // Auto-hide d20 banner toast after 3.2s
-  useEffect(() => {
-    if (!d20Banner) return;
-    const t = window.setTimeout(() => setD20Banner(null), 3200);
-    return () => window.clearTimeout(t);
-  }, [d20Banner]);
+  const run = runRef.current;
+  uiRef.current.sacrificing = sacrificing;
+  uiRef.current.hoverId = hoverId;
+  pausedRef.current = screen === 'title' || panel !== null;
 
-  const startNewRun = () => {
-    bounceRef.current = createBounceState([]);
-    battleRef.current = null;
-    setWave(1);
-    setHearts(INITIAL_HEARTS);
-    setGold(INITIAL_GOLD);
-    setFreeSpinsLeft(1);
-    setHacks([]);
-    setCharms([]);
-    setQueuedHeroes([]);
-    setHeroesSnapshot([]);
-    setSelectedHeroId(null);
-    setPendingMerges([]);
-    setD20Banner(null);
-    setShopItems([]);
-    setHasLaunchedThisWave(false);
-    setRetryNotice(null);
-    setEndlessUnlocked(false);
-    setPhase('SUMMON');
-  };
-
-  const handleToggleMute = () => {
-    const next = !muted;
-    sound.muted = next;
-    setMuted(next);
-  };
-
-  const handleSpinComplete = (
-    result: SlotSpinResult,
-    usedFreeSpin: boolean,
-    costPaid: number
-  ) => {
-    if (usedFreeSpin) {
-      setFreeSpinsLeft((n) => Math.max(0, n - 1));
-    }
-    setGold((g) => g - costPaid + result.bonusGold);
-    setQueuedHeroes((prev) => [...prev, ...result.summonedHeroes]);
-    if (result.pityD20Roll !== undefined && result.pityD20Roll >= 20) {
-      setD20Banner({
-        id: nextUid('d20'),
-        roll: result.pityD20Roll,
-        titleKo: `NATURAL ${result.pityD20Roll}! DM의 전설 소환!`,
-        descKo: '고대 홍룡이 지원군으로 합류했습니다!',
-        isNat20: true,
-        isNat1: false,
-      });
-    }
-  };
-
-  const handleProceedToBounce = () => {
-    // Prepare bounce state preserving existing persistent heroes
-    bounceRef.current = createBounceState(bounceRef.current.heroes);
-    setHeroesSnapshot([...bounceRef.current.heroes]);
-    setHasLaunchedThisWave(false);
-    setRetryNotice(null);
-    setPhase('BOUNCE');
-  };
-
-  const handleHeroLaunched = useCallback((launchedQueuedId: string) => {
-    setQueuedHeroes((prev) => prev.filter((q) => q.id !== launchedQueuedId));
-    setHasLaunchedThisWave(true);
+  // Letterbox the fixed 1280x720 stage into whatever window we get.
+  useLayoutEffect(() => {
+    const fit = () => setScale(Math.min(window.innerWidth / STAGE_W, window.innerHeight / STAGE_H));
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
   }, []);
 
-  const handleBounceSync = useCallback(() => {
-    if (phase === 'BOUNCE') {
-      const b = bounceRef.current;
-      if (b.goldEarned > 0) {
-        const earned = b.goldEarned;
-        b.goldEarned = 0;
-        setGold((g) => g + earned);
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+    let version = -1;
+    let battleTick = 0;
+    const loop = (now: number) => {
+      raf = requestAnimationFrame(loop);
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      const r = runRef.current;
+      if (!pausedRef.current) R.stepRun(r, dt);
+      const t = now / 1000;
+      if (fieldRef.current) drawField(fieldRef.current, r, camRef.current, dt, t);
+      if (r.mode !== 'battle') {
+        if (slotRef.current) drawSlot(slotRef.current, r, t);
+        if (tableRef.current) drawTable(tableRef.current, r, uiRef.current, t);
+      } else if (t - battleTick > 0.15) {
+        battleTick = t;
+        redraw();
       }
-      if (b.pendingMerges.length > 0) {
-        const newChoices = [...b.pendingMerges];
-        b.pendingMerges = [];
-        setPendingMerges((prev) => [...prev, ...newChoices]);
+      if (r.version !== version) {
+        version = r.version;
+        if (!pausedRef.current || r.version > 1) R.saveRun(r);
+        redraw();
       }
-      if (b.d20Events.length > 0) {
-        const latest = b.d20Events[b.d20Events.length - 1];
-        b.d20Events = [];
-        setD20Banner(latest);
-      }
-      setHeroesSnapshot([...b.heroes]);
-    } else if (phase === 'BATTLE' && battleRef.current) {
-      const btl = battleRef.current;
-      setHeroesSnapshot([...btl.heroes]);
-      setBattleHud({
-        killed: btl.killedCount,
-        total: btl.totalEnemiesCount,
-        aliveHeroes: btl.heroes.filter((h) => h.alive).length,
-        distanceMeters: Math.floor(btl.distanceMeters),
-      });
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const start = (r: R.Run) => {
+    runRef.current = r;
+    camRef.current = createCamera();
+    setPanel(null);
+    setSacrificing(false);
+    setHoverId(null);
+    setScreen('game');
+  };
+  const startNew = () => {
+    R.clearSave();
+    start(R.newRun());
+  };
+  const toTitle = () => {
+    R.saveRun(runRef.current);
+    setSaved(R.loadRun());
+    setPanel(null);
+    setScreen('title');
+  };
+
+  const fight = useCallback(() => {
+    if (R.startFight(runRef.current)) setSacrificing(false);
+    redraw();
+  }, []);
+  const cycleSpeed = () => {
+    run.speed = run.speed === 3 ? 1 : ((run.speed + 1) as 2 | 3);
+    redraw();
+  };
+
+  const modalOpen = panel !== null || run.merges.length > 0 || !!run.hackOffer || run.mode === 'gameover' || run.mode === 'victory';
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (screen !== 'game' || modalOpen || e.repeat || e.ctrlKey || e.metaKey) return;
+      const r = runRef.current;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        R.summon(r);
+      } else if (e.code === 'Enter') {
+        e.preventDefault();
+        fight();
+      } else if (e.code === 'KeyA') R.autoLaunch(r);
+      else if (e.code === 'KeyF') setFullPower((v) => !v);
+      else if (e.code === 'KeyS' && r.mode === 'prep') setPanel('shop');
+      else if (e.code === 'Escape') setSacrificing(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [screen, modalOpen, fight]);
+
+  // ---------------------------------------------------------- table pointer
+  const local = (e: React.PointerEvent) => {
+    const b = tableRef.current!.getBoundingClientRect();
+    return { x: ((e.clientX - b.left) / b.width) * TABLE_W, y: ((e.clientY - b.top) / b.height) * TABLE_H };
+  };
+  const orbAt = (p: { x: number; y: number }) => run.table.heroes.find((h) => Math.hypot(h.x - p.x, h.y - p.y) < h.r + 4) ?? null;
+
+  const onDown = (e: React.PointerEvent) => {
+    const p = local(e);
+    if (sacrificing) {
+      const h = orbAt(p);
+      if (h) R.doSacrifice(run, h.id);
+      setSacrificing(false);
+      return;
     }
-  }, [phase]);
-
-  const handleSelectFeat = (feat: FeatDef) => {
-    const current = pendingMerges[0];
-    if (!current) return;
-    const targetHero = bounceRef.current.heroes.find((h) => h.id === current.heroId);
-    if (targetHero) {
-      targetHero.feats.push(feat.id);
+    if (!R.canLaunch(run)) return;
+    tableRef.current!.setPointerCapture(e.pointerId);
+    dragRef.current = p;
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const p = local(e);
+    const from = dragRef.current;
+    if (!from) {
+      const id = orbAt(p)?.id ?? null;
+      if (id !== hoverId) setHoverId(id);
+      return;
     }
-    sound.buyItem();
-    setPendingMerges((prev) => prev.slice(1));
-    setHeroesSnapshot([...bounceRef.current.heroes]);
-  };
-
-  const handleSacrificeHero = (heroId: string) => {
-    if (phase !== 'BOUNCE' || bounceRef.current.heroes.length < 2) return;
-    const res = triggerSacrificeBlast(bounceRef.current, heroId, hacks);
-    if (!res) return;
-    if (res.refundClassId) {
-      setQueuedHeroes((prev) => [
-        ...prev,
-        { id: nextUid('refund'), classId: res.refundClassId!, level: 1 },
-      ]);
+    let dx = from.x - p.x;
+    let dy = from.y - p.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 12) {
+      uiRef.current.aim = null;
+      return;
     }
-    if (selectedHeroId === heroId) setSelectedHeroId(null);
-    setHeroesSnapshot([...bounceRef.current.heroes]);
-  };
-
-  const handleAutoLaunchNext = () => {
-    if (phase !== 'BOUNCE' || queuedHeroes.length === 0 || pendingMerges.length > 0) return;
-    const next = queuedHeroes[0];
-    // Aim smartly toward a same-class same-level twin if one exists, else center d20 / pads!
-    const twin = bounceRef.current.heroes.find(
-      (h) => h.classId === next.classId && h.level === next.level
-    );
-    let vx: number;
-    let vy: number;
-    if (twin) {
-      const dx = twin.x - 360;
-      const dy = twin.y - (540 - 62);
-      const d = Math.max(1, Math.hypot(dx, dy));
-      vx = (dx / d) * 760;
-      vy = Math.min(-240, (dy / d) * 760);
-    } else {
-      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 0.85;
-      const spd = 680 + Math.random() * 170;
-      vx = Math.cos(angle) * spd;
-      vy = Math.sin(angle) * spd;
+    // Pulling back or pushing forward both work: the shot always heads right along the drag.
+    if (dx < 0) {
+      dx = -dx;
+      dy = -dy;
     }
-
-    launchHeroOntoTable(
-      bounceRef.current,
-      next.classId,
-      next.level,
-      vx,
-      vy,
-      hacks,
-      !hasLaunchedThisWave
-    );
-    handleHeroLaunched(next.id);
-    setHeroesSnapshot([...bounceRef.current.heroes]);
+    const angle = Math.max(-MAX_AIM, Math.min(MAX_AIM, Math.atan2(dy, dx)));
+    uiRef.current.aim = { angle, power: fullPower ? 1 : Math.min(1, (len - 12) / 150) };
+  };
+  const onUp = () => {
+    const aim = uiRef.current.aim;
+    dragRef.current = null;
+    uiRef.current.aim = null;
+    if (aim) R.launch(run, aim.angle, aim.power);
+  };
+  const onCancel = () => {
+    dragRef.current = null;
+    uiRef.current.aim = null;
   };
 
-  const handleStartBattle = () => {
-    if (bounceRef.current.heroes.length === 0) return;
-    // Save final positions before battle
-    for (const h of bounceRef.current.heroes) {
-      h.homeX = h.x;
-      h.homeY = h.y;
-    }
-    const btl = createBattleState(bounceRef.current.heroes, wave, charms, hacks);
-    battleRef.current = btl;
-    setBattleHud({
-      killed: 0,
-      total: btl.totalEnemiesCount,
-      aliveHeroes: btl.heroes.length,
-      distanceMeters: 0,
-    });
-    setHeroesSnapshot([...btl.heroes]);
-    setPhase('BATTLE');
-  };
-
-  const handleBattleEnd = useCallback(
-    (victory: boolean, goldEarned: number, reasonKo?: string) => {
-      // Persist any permanent kill bonuses (like Bloodlust feat) back to table heroes!
-      if (battleRef.current) {
-        const btlMap = new Map(battleRef.current.heroes.map((h) => [h.id, h]));
-        for (const th of bounceRef.current.heroes) {
-          const bh = btlMap.get(th.id);
-          if (bh) th.killAtkBonus = bh.killAtkBonus;
-        }
-      }
-
-      setGold((g) => g + goldEarned);
-
-      if (victory) {
-        if (wave === 20 && !endlessUnlocked) {
-          setPhase('VICTORY');
-          return;
-        }
-        setShopItems(generateShopItems(hacks, charms));
-        setPhase('SHOP');
-      } else {
-        setHearts((prevHearts) => {
-          const nextHearts = prevHearts - 1;
-          if (nextHearts <= 0) {
-            setPhase('GAMEOVER');
-          } else {
-            // Retry same wave with bonus spin & consolation gold!
-            setRetryNotice(
-              `${reasonKo ?? '방어선 돌파!'} 하트 -1 (남은 목숨 ${nextHearts}/3). 보너스 스핀과 +20G로 재도전하세요!`
-            );
-            setGold((g) => g + 20);
-            setFreeSpinsLeft(hacks.includes('free_first_reroll') ? 2 : 1);
-            setPhase('SUMMON');
-          }
-          return Math.max(0, nextHearts);
-        });
-      }
-    },
-    [wave, endlessUnlocked, hacks, charms]
-  );
-
-  const handleBuyShopItem = (item: ShopItem) => {
-    const def = item.kind === 'hack' ? HACKS[item.id as HackId] : CHARMS[item.id as CharmId];
-    if (item.purchased || gold < def.cost) return;
-
-    setGold((g) => g - def.cost);
-    if (item.kind === 'hack') {
-      setHacks((prev) => [...prev, item.id as HackId]);
-    } else {
-      setCharms((prev) => [...prev, item.id as CharmId]);
-    }
-    setShopItems((prev) =>
-      prev.map((it) => (it.kind === item.kind && it.id === item.id ? { ...it, purchased: true } : it))
-    );
-    sound.buyItem();
-  };
-
-  const handleRefreshShop = () => {
-    if (gold < SHOP_REFRESH_COST) return;
-    setGold((g) => g - SHOP_REFRESH_COST);
-    setShopItems(generateShopItems(hacks, charms));
-    sound.slotTick();
-  };
-
-  const handleNextWave = () => {
-    const nextW = wave + 1;
-    setWave(nextW);
-    setFreeSpinsLeft(hacks.includes('free_first_reroll') ? 2 : 1);
-    setRetryNotice(null);
-    setPhase('SUMMON');
-  };
-
-  const handleContinueEndless = () => {
-    setEndlessUnlocked(true);
-    setShopItems(generateShopItems(hacks, charms));
-    setPhase('SHOP');
-  };
-
-  const region = getRegionForWave(wave);
-  const waveDef = getWaveDef(wave);
-
-  if (phase === 'TITLE') {
-    return (
-      <div className="app-root">
-        <TitleScreen onStart={startNewRun} onOpenCodex={() => setShowCodex(true)} />
-        {showCodex && <CodexModal onClose={() => setShowCodex(false)} />}
-      </div>
-    );
-  }
+  const cost = R.summonCost(run);
+  const full = R.usedSpace(run) >= R.space(run) && !run.spin;
+  const hovered = hoverId ? run.table.heroes.find((h) => h.id === hoverId) : undefined;
+  const pendingOrbs = run.queue.length;
+  const fightLabel = run.spin || run.table.moving ? '대기…' : pendingOrbs ? `오브 ${pendingOrbs}개 남음` : '전투!';
+  const inBattle = run.mode === 'battle';
+  const npc = (k: 'shop' | 'scout') => ({ left: NPC_POS[k].x * 2 - 34, top: 112 + NPC_POS[k].y * 1.62 - 58 });
 
   return (
-    <div className="app-root">
-      {/* Top HUD Bar */}
-      <header className="top-hud">
-        <div className="hud-brand">
-          <span className="brand-title">🎲 DUNGEON SLOT BOUNCE</span>
-          <span className="region-pill" style={{ borderColor: region.themeColor, color: region.themeColor }}>
-            {region.nameKo}
-          </span>
-          <span className={`wave-pill ${waveDef.isBossWave ? 'boss' : ''}`}>
-            Wave {wave}{wave <= 20 ? '/20' : ' (무한)'} · {waveDef.titleKo}
-          </span>
-        </div>
-
-        <div className="hud-stats">
-          <div className="hud-pill hearts" title="남은 목숨 (패배 시 재도전 기회)">
-            {'❤️'.repeat(hearts)}
-            {'🖤'.repeat(Math.max(0, INITIAL_HEARTS - hearts))}
-          </div>
-          <div className="hud-pill gold">🪙 {gold}G</div>
-          {phase === 'BATTLE' && (
-            <button
-              className={`btn-hud ${battleSpeed === 2 ? 'active' : ''}`}
-              onClick={() => setBattleSpeed((s) => (s === 1 ? 2 : 1))}
-            >
-              ⏩ {battleSpeed}× 배속
+    <div className="viewport">
+      <div className={`stage ${inBattle ? 'battle' : ''}`} style={{ transform: `translate(-50%, -50%) scale(${scale})` }}>
+        <canvas ref={fieldRef} className="field" />
+        <TopBar
+          run={run}
+          muted={muted}
+          onMute={() => {
+            sound.muted = !muted;
+            setMuted(!muted);
+          }}
+          onCodex={() => setPanel('codex')}
+          onMenu={() => setPanel('menu')}
+        />
+        {run.mode === 'prep' && (
+          <>
+            <button className="npc" style={npc('shop')} onClick={() => setPanel('shop')}>
+              상점 <kbd>S</kbd>
             </button>
-          )}
-          <button className="btn-hud" onClick={() => setShowCodex(true)}>
-            📖 도감
-          </button>
-          <button className="btn-hud" onClick={handleToggleMute}>
-            {muted ? '🔇 음소거' : '🔊 사운드'}
-          </button>
-          <button className="btn-hud subtle" onClick={startNewRun}>
-            ↺ 새 게임
-          </button>
-        </div>
-      </header>
+            <button className="npc" style={npc('scout')} onClick={() => setPanel('scout')}>
+              정찰병
+            </button>
+          </>
+        )}
 
-      {/* Retry Notice Banner */}
-      {retryNotice && (
-        <div className="retry-banner">
-          ⚠️ {retryNotice}
-        </div>
-      )}
-
-      {/* d20 Critical Event Toast */}
-      {d20Banner && (
-        <div className={`d20-toast ${d20Banner.isNat20 ? 'nat20' : d20Banner.isNat1 ? 'nat1' : ''}`}>
-          <span className="d20-die">{d20Banner.roll}</span>
-          <div>
-            <strong>{d20Banner.titleKo}</strong>
-            <div>{d20Banner.descKo}</div>
-          </div>
-        </div>
-      )}
-
-      {/* Main Content Grid */}
-      <main className="main-layout">
-        <div className="stage-column">
-          {phase === 'SUMMON' && (
-            <SlotMachine
-              wave={wave}
-              gold={gold}
-              freeSpinsLeft={freeSpinsLeft}
-              rerollCost={REROLL_COST}
-              hacks={hacks}
-              queuedHeroes={queuedHeroes}
-              onSpinComplete={handleSpinComplete}
-              onProceedToBounce={handleProceedToBounce}
-            />
-          )}
-
-          {(phase === 'BOUNCE' || phase === 'BATTLE') && (
-            <div className="arena-shell">
-              {/* Arena Top Action Bar */}
-              <div className="arena-toolbar">
-                {phase === 'BOUNCE' ? (
-                  <>
-                    <div className="arena-status">
-                      <span className="phase-tag bounce">PHASE 2 · 물리 바운스 &amp; 합체</span>
-                      <span className="hint-text">
-                        {queuedHeroes.length > 0
-                          ? `발사 대기: ${queuedHeroes.length}명 — 아래로 당겨 쏘아 패드·중앙 d20·같은 영웅 충돌을 노리세요!`
-                          : '모든 영웅 발사 완료! 준비되었다면 전투를 개시하세요.'}
-                      </span>
-                    </div>
-                    <div className="arena-btns">
-                      {queuedHeroes.length > 0 && (
-                        <button
-                          className="btn-secondary small"
-                          disabled={pendingMerges.length > 0}
-                          onClick={handleAutoLaunchNext}
-                        >
-                          ⚡ 1명 자동 발사
-                        </button>
-                      )}
-                      <button
-                        className="btn-emerald small"
-                        disabled={heroesSnapshot.length === 0 || pendingMerges.length > 0}
-                        onClick={handleStartBattle}
-                      >
-                        ⚔️ 던전 진군 개시! {queuedHeroes.length > 0 ? `(대기 ${queuedHeroes.length}명 보관)` : ''}
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="arena-status">
-                      <span className="phase-tag battle">PHASE 3 · 횡스크롤 던전 진군</span>
-                      <span className="hint-text">
-                        진군: <strong>{battleHud.distanceMeters}m</strong> · 처치: <strong>{battleHud.killed} / {battleHud.total}</strong> · 생존: <strong>{battleHud.aliveHeroes}명</strong>
-                      </span>
-                    </div>
-                    <div className="wave-progress-wrap">
-                      <div
-                        className="wave-progress-fill"
-                        style={{
-                          width: `${battleHud.total > 0 ? (battleHud.killed / battleHud.total) * 100 : 0}%`,
-                        }}
-                      />
-                    </div>
-                  </>
-                )}
+        <section className="deck" inert={inBattle}>
+          <div className="left">
+            <div className="left-top">
+              <div className="gold-box">
+                <i className="coin" /> {run.gold}
               </div>
-
-              <TableCanvas
-                phase={phase}
-                wave={wave}
-                battleSpeed={battleSpeed}
-                hacks={hacks}
-                charms={charms}
-                bounceRef={bounceRef}
-                battleRef={battleRef}
-                queuedHeroes={queuedHeroes}
-                selectedHeroId={selectedHeroId}
-                paused={pendingMerges.length > 0 || showCodex}
-                hasLaunchedThisWave={hasLaunchedThisWave}
-                onSelectHero={setSelectedHeroId}
-                onHeroLaunched={handleHeroLaunched}
-                onBounceSync={handleBounceSync}
-                onBattleEnd={handleBattleEnd}
-              />
-
-              {/* Launch Queue Bar beneath Canvas during Bounce Phase */}
-              {phase === 'BOUNCE' && (
-                <div className="bounce-queue-bar">
-                  <span className="queue-bar-label">발사 대기열:</span>
-                  {queuedHeroes.length === 0 ? (
-                    <span className="muted">비어 있음 — 우측 영웅을 클릭해 💥 희생 폭발을 쓰거나 전투를 개시하세요!</span>
-                  ) : (
-                    <div className="queue-bar-list">
-                      {queuedHeroes.map((q, idx) => (
-                        <div key={q.id} className={`queue-pill ${idx === 0 ? 'next-up' : ''}`}>
-                          <HeroIcon classId={q.classId} size={26} level={q.level} showBadge />
-                          <span>
-                            {idx === 0 ? '▶ ' : ''}
-                            {HERO_CLASSES[q.classId].nameKo}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+              <button className="btn" onClick={() => setPanel('patterns')}>
+                패턴
+              </button>
+            </div>
+            <canvas ref={slotRef} className="slot" />
+            <button className="btn summon" disabled={!R.canSummon(run)} onClick={() => R.summon(run)}>
+              {full ? (
+                '자리 없음'
+              ) : (
+                <>
+                  소환{' '}
+                  <span>
+                    <i className="coin" /> {cost || '무료'}
+                  </span>
+                </>
               )}
-            </div>
-          )}
+            </button>
+            <small className="under">{full ? '합체하거나 희생으로 자리를 비우세요' : `Space · 다음 ${cost + 30}골드`}</small>
+          </div>
 
-          {phase === 'SHOP' && (
-            <ShopModal
-              waveCleared={wave}
-              gold={gold}
-              items={shopItems}
-              ownedHacks={hacks}
-              ownedCharms={charms}
-              refreshCost={SHOP_REFRESH_COST}
-              onBuy={handleBuyShopItem}
-              onRefresh={handleRefreshShop}
-              onNextWave={handleNextWave}
+          <div className="mid">
+            <div className="space-tag">
+              자리 {R.usedSpace(run)}/{R.space(run)}
+            </div>
+            <canvas
+              ref={tableRef}
+              className={`table ${sacrificing ? 'sac' : R.canLaunch(run) ? 'aim' : ''}`}
+              onPointerDown={onDown}
+              onPointerMove={onMove}
+              onPointerUp={onUp}
+              onPointerCancel={onCancel}
+              onPointerLeave={() => !dragRef.current && setHoverId(null)}
             />
-          )}
-        </div>
-
-        {/* Right Tactical Sidebar */}
-        <Sidebar
-          phase={phase}
-          heroes={heroesSnapshot}
-          selectedHeroId={selectedHeroId}
-          hacks={hacks}
-          charms={charms}
-          onSelectHero={setSelectedHeroId}
-          onSacrificeHero={handleSacrificeHero}
-        />
-      </main>
-
-      {/* Merge Feat Selection Modal */}
-      {pendingMerges.length > 0 && (
-        <FeatChoiceModal
-          choice={pendingMerges[0]}
-          remainingCount={pendingMerges.length}
-          onSelect={handleSelectFeat}
-        />
-      )}
-
-      {/* Codex Guide Modal */}
-      {showCodex && <CodexModal onClose={() => setShowCodex(false)} />}
-
-      {/* Campaign Victory Overlay */}
-      {phase === 'VICTORY' && (
-        <div className="modal-backdrop">
-          <div className="modal-card end-modal victory">
-            <div className="modal-kicker">🏆 DUNGEON CONQUERED!</div>
-            <h2>고대 홍룡 티아맷 토벌 완료!</h2>
-            <p>
-              4개 던전 지역과 20웨이브를 모두 정복했습니다!<br />
-              최종 보유 스쿼드 {heroesSnapshot.length}명 · DM 핵 {hacks.length}개 · 매직 참 {charms.length}개
-            </p>
-            <div className="end-actions">
-              <button className="btn-primary" onClick={handleContinueEndless}>
-                🔥 무한 심연 모드 (Wave 21+) 도전!
+            {(run.caption || (run.wave === 1 && R.canLaunch(run))) && (
+              <div className="caption">{run.caption?.text ?? '왼쪽으로 당겼다 놓아 쏘세요'}</div>
+            )}
+            <div className="tools">
+              <button className={`btn small toggle ${fullPower ? 'on' : ''}`} aria-pressed={fullPower} onClick={() => setFullPower(!fullPower)}>
+                풀파워 <i />
               </button>
-              <button className="btn-secondary" onClick={startNewRun}>
-                ↺ 처음부터 새 원정
+              <button className="btn small" disabled={!R.canLaunch(run)} onClick={() => R.autoLaunch(run)}>
+                자동 발사 <kbd>A</kbd>
+              </button>
+              <ItemSlots run={run} />
+              <button
+                className={`btn small danger ${sacrificing ? 'on' : ''} ${full && !sacrificing && run.gold >= cost ? 'nudge' : ''}`}
+                disabled={!R.canSacrifice(run)}
+                onClick={() => {
+                  setSacrificing(!sacrificing);
+                  if (sacrificing) run.caption = null;
+                  else R.say(run, '희생할 오브를 고르세요. 나머지가 사방으로 튕깁니다.', 5);
+                }}
+              >
+                {sacrificing ? '취소' : '희생'}
               </button>
             </div>
           </div>
-        </div>
-      )}
 
-      {/* Game Over Overlay */}
-      {phase === 'GAMEOVER' && (
-        <div className="modal-backdrop">
-          <div className="modal-card end-modal gameover">
-            <div className="modal-kicker">💀 EXPEDITION FALLEN</div>
-            <h2>던전 방어선이 무너졌습니다</h2>
-            <p>
-              최종 도달 기록: <strong>Wave {wave} ({region.nameKo})</strong><br />
-              DM 핵과 바운스 합체 조합을 바꿔 다시 도전해 보세요!
-            </p>
-            <div className="end-actions">
-              <button className="btn-primary" onClick={startNewRun}>
-                ⚔️ 다시 원정 떠나기
+          <div className="right">
+            {hovered ? <HeroCard hero={hovered} run={run} /> : <Report run={run} />}
+            <button className="btn fight" disabled={!R.canFight(run)} onClick={fight}>
+              {fightLabel}
+              <small>웨이브 {run.wave}</small>
+            </button>
+            <small className="under">Enter</small>
+          </div>
+        </section>
+
+        {inBattle && <BattleBar run={run} onSpeed={cycleSpeed} />}
+
+        {screen === 'game' && (
+          <>
+            {run.merges.length > 0 && (
+              <MergeModal
+                key={run.merges[0].heroId + run.merges[0].newLevel}
+                merge={run.merges[0]}
+                more={run.merges.length - 1}
+                owned={run.table.heroes.find((h) => h.id === run.merges[0].heroId)?.traits ?? []}
+                onPick={(id) => R.pickTrait(run, id)}
+              />
+            )}
+            {run.hackOffer && run.mode === 'prep' && <HackModal offer={run.hackOffer} onPick={(id) => R.pickHack(run, id)} />}
+            {(run.mode === 'gameover' || run.mode === 'victory') && (
+              <EndModal
+                run={run}
+                onNew={startNew}
+                onEndless={() => {
+                  R.continueEndless(run);
+                  redraw();
+                }}
+              />
+            )}
+          </>
+        )}
+        {screen === 'title' && (
+          <TitleScreen saved={saved} onContinue={() => saved && start(saved)} onNew={startNew} onCodex={() => setPanel('codex')} />
+        )}
+        {panel === 'shop' && (
+          <ShopModal
+            run={run}
+            onBuy={(id) => R.buyCharm(run, id) && redraw()}
+            onSell={(id) => R.sellCharm(run, id) && redraw()}
+            onReroll={() => R.rerollShop(run) && redraw()}
+            onClose={() => setPanel(null)}
+          />
+        )}
+        {panel === 'scout' && <ScoutModal run={run} onClose={() => setPanel(null)} />}
+        {panel === 'patterns' && <PatternsModal onClose={() => setPanel(null)} />}
+        {panel === 'codex' && <CodexModal onClose={() => setPanel(null)} />}
+        {panel === 'menu' && (
+          <Modal title="메뉴" onClose={() => setPanel(null)}>
+            <div className="menu">
+              <button className="btn huge" onClick={() => setPanel(null)}>
+                계속하기
+              </button>
+              <button className="btn huge" onClick={toTitle}>
+                타이틀로
+                <small>{inBattle ? '이번 전투 시작 전부터 이어집니다' : '자동 저장됩니다'}</small>
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </Modal>
+        )}
+      </div>
+      <div className="rotate">화면을 가로로 돌리면 크게 볼 수 있어요</div>
     </div>
   );
 }

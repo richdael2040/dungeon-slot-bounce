@@ -1,466 +1,104 @@
-import { CharmDef, CharmId, FeatDef, FeatId, HackDef, HackId } from '../types/game';
+import { CharmDef, CharmId, HackDef, HackId, Rarity, Rng, TraitDef, TraitId } from '../types/game';
 
-export const FEATS: Record<FeatId, FeatDef> = {
-  great_weapon_master: {
-    id: 'great_weapon_master',
-    nameKo: '거대 무기 달인',
-    nameEn: 'Great Weapon Master',
-    rarity: 'rare',
-    descKo: '공격력 +42%, 공격 속도 -8%. 묵직한 일격으로 적을 분쇄합니다.',
-    icon: '⚔️',
-  },
-  sharpshooter: {
-    id: 'sharpshooter',
-    nameKo: '명사수',
-    nameEn: 'Sharpshooter',
-    rarity: 'rare',
-    descKo: '사거리 +85, 공격력 +25%, 치명타 확률 +10%.',
-    icon: '🎯',
-  },
-  twin_spell: {
-    id: 'twin_spell',
-    nameKo: '이중 시전',
-    nameEn: 'Twinned Spell',
-    rarity: 'epic',
-    descKo: '공격 시 45% 확률로 추가 대상(또는 2연타)을 동시 타격합니다.',
-    icon: '✨',
-  },
-  chain_lightning: {
-    id: 'chain_lightning',
-    nameKo: '연쇄 번개',
-    nameEn: 'Chain Lightning',
-    rarity: 'epic',
-    descKo: '공격 적중 시 35% 확률로 주변 적 3명에게 55% 피해의 번개가 튑니다.',
-    icon: '⚡',
-  },
-  vampiric_fangs: {
-    id: 'vampiric_fangs',
-    nameKo: '흡혈의 송곳니',
-    nameEn: 'Vampiric Touch',
-    rarity: 'common',
-    descKo: '가한 피해의 18%만큼 자신의 체력을 회복합니다.',
-    icon: '🩸',
-  },
-  alert_initiative: {
-    id: 'alert_initiative',
-    nameKo: '경계 (선제권)',
-    nameEn: 'Alert',
-    rarity: 'common',
-    descKo: '공격 속도 +32%. 누구보다 빠르게 행동을 개시합니다.',
-    icon: '💨',
-  },
-  fireball_mastery: {
-    id: 'fireball_mastery',
-    nameKo: '화염구 숙련',
-    nameEn: 'Fireball Mastery',
-    rarity: 'rare',
-    descKo: '공격 적중 시 화상(초당 공격력 30%, 3초)을 부여하고 치명타 시 화염 폭발!',
-    icon: '🔥',
-  },
-  assassins_mark: {
-    id: 'assassins_mark',
-    nameKo: '암살자의 표식',
-    nameEn: "Assassin's Mark",
-    rarity: 'rare',
-    descKo: '타격한 적에게 4초간 표식을 남겨 모든 아군에게 받는 피해 +25%.',
-    icon: '🗡️',
-  },
-  contagious_inspiration: {
-    id: 'contagious_inspiration',
-    nameKo: '전염성 영감',
-    nameEn: 'Bardic Echo',
-    rarity: 'rare',
-    descKo: '공격 시 주변 아군 2명에게 3초간 공속·공격력 영감 버프를 부여합니다.',
-    icon: '🎵',
-  },
-  sentinel_shield: {
-    id: 'sentinel_shield',
-    nameKo: '파수꾼의 방벽',
-    nameEn: 'Sentinel',
-    rarity: 'common',
-    descKo: '최대 체력 +25%, 피해 감소 +8%, 전투 시작 시 최대 체력 30% 보호막 획득.',
-    icon: '🛡️',
-  },
-  frost_bite: {
-    id: 'frost_bite',
-    nameKo: '동상 저주',
-    nameEn: 'Ray of Frost',
-    rarity: 'common',
-    descKo: '적중 시 적의 이동 속도를 2.5초간 40% 둔화시킵니다.',
-    icon: '❄️',
-  },
-  venom_blade: {
-    id: 'venom_blade',
-    nameKo: '맹독 코팅',
-    nameEn: 'Venomous Strike',
-    rarity: 'common',
-    descKo: '공격 시 중첩되는 맹독을 부여해 지속 피해를 입힙니다.',
-    icon: '☠️',
-  },
-  executioner: {
-    id: 'executioner',
-    nameKo: '처형자의 일격',
-    nameEn: 'Executioner',
-    rarity: 'rare',
-    descKo: '체력이 40% 이하인 적에게 가하는 피해가 +55% 증가합니다.',
-    icon: '🪓',
-  },
-  divine_smite: {
-    id: 'divine_smite',
-    nameKo: '신성한 강타',
-    nameEn: 'Divine Smite',
-    rarity: 'epic',
-    descKo: '매 3번째 공격마다 신성 폭발이 일어나 주변 적에게 140% 광역 피해!',
-    icon: '☀️',
-  },
-  berserker_rage: {
-    id: 'berserker_rage',
-    nameKo: '광전사의 분노',
-    nameEn: 'Reckless Rage',
-    rarity: 'rare',
-    descKo: '공격력 +18%, 잃은 체력 비율만큼 공격 속도와 피해가 최대 +60% 증가.',
-    icon: '😡',
-  },
-  lucky_d20: {
-    id: 'lucky_d20',
-    nameKo: '운명의 d20',
-    nameEn: 'Lucky Feat',
-    rarity: 'epic',
-    descKo: '치명타 확률 +16%, 치명타 피해 +35%.',
-    icon: '🎲',
-  },
-  arcane_echo: {
-    id: 'arcane_echo',
-    nameKo: '비전 메아리',
-    nameEn: 'Arcane Echo',
-    rarity: 'epic',
-    descKo: '치명타 적중 시 주변에 충격파가 터져 공격력의 65% 광역 추가 피해.',
-    icon: '🌀',
-  },
-  thorn_mail: {
-    id: 'thorn_mail',
-    nameKo: '가시 갑옷',
-    nameEn: 'Armor of Agathys',
-    rarity: 'common',
-    descKo: '피격 시 공격한 적에게 자신의 공격력 55%만큼 냉기 반사 피해.',
-    icon: '🌵',
-  },
-  giant_slayer: {
-    id: 'giant_slayer',
-    nameKo: '거인 학살자',
-    nameEn: 'Giant Slayer',
-    rarity: 'rare',
-    descKo: '보스 및 체력이 높은 적에게 가하는 피해가 +45% 증가합니다.',
-    icon: '👑',
-  },
-  holy_nova: {
-    id: 'holy_nova',
-    nameKo: '성광 폭발',
-    nameEn: 'Beacon of Hope',
-    rarity: 'rare',
-    descKo: '적 처치 시 주변 아군 전체 체력을 최대 체력의 10% 회복합니다.',
-    icon: '💛',
-  },
-  ricochet_shot: {
-    id: 'ricochet_shot',
-    nameKo: '도탄 사격',
-    nameEn: 'Ricochet Shot',
-    rarity: 'rare',
-    descKo: '투사체가 적을 관통해 최대 2명의 추가 적에게 튕깁니다.',
-    icon: '🏹',
-  },
-  bloodlust: {
-    id: 'bloodlust',
-    nameKo: '피의 갈증',
-    nameEn: 'Bloodlust',
-    rarity: 'epic',
-    descKo: '적을 처치할 때마다 영구적으로 기본 공격력 +2 상승 (런 내내 누적!).',
-    icon: '🦇',
-  },
-  iron_will: {
-    id: 'iron_will',
-    nameKo: '강철의 의지',
-    nameEn: 'Tough',
-    rarity: 'common',
-    descKo: '최대 체력 +45%, 받는 피해 14% 감소.',
-    icon: '🪨',
-  },
-  dragon_heart: {
-    id: 'dragon_heart',
-    nameKo: '용의 심장',
-    nameEn: 'Draconic Bloodline',
-    rarity: 'legendary',
-    descKo: '공격력 +28%, 최대 체력 +32%, 공격 속도 +16%. 전설의 용혈이 깨어납니다!',
-    icon: '🐉',
-  },
+export const RARITY: Record<Rarity, { nameKo: string; color: string; weight: number }> = {
+  common: { nameKo: '일반', color: '#a7afc2', weight: 5 },
+  rare: { nameKo: '희귀', color: '#4aa8ff', weight: 4 },
+  epic: { nameKo: '신화', color: '#c678ff', weight: 2 },
+  legendary: { nameKo: '전설', color: '#ffb02e', weight: 1 },
 };
 
-export const ALL_FEATS: FeatDef[] = Object.values(FEATS);
+const T = (id: TraitId, nameKo: string, triggerKo: string, rarity: Rarity, descKo: string): [TraitId, TraitDef] => [
+  id,
+  { id, nameKo, triggerKo, rarity, descKo },
+];
 
-export function rollFeatOptions(existing: FeatId[], count = 3): FeatDef[] {
-  const pool = ALL_FEATS.filter((f) => {
-    // Allow stacking common/rare stat feats up to 2 times, but prefer fresh ones
-    const owned = existing.filter((id) => id === f.id).length;
-    return owned < 2;
-  });
-  const weighted: FeatDef[] = [];
-  for (const f of pool) {
-    const w = f.rarity === 'common' ? 5 : f.rarity === 'rare' ? 4 : f.rarity === 'epic' ? 2 : 1;
-    for (let i = 0; i < w; i++) weighted.push(f);
-  }
-  const picked: FeatDef[] = [];
-  const usedIds = new Set<FeatId>();
-  let guard = 0;
-  while (picked.length < count && guard < 200 && weighted.length > 0) {
-    guard++;
-    const candidate = weighted[Math.floor(Math.random() * weighted.length)];
-    if (!usedIds.has(candidate.id)) {
-      usedIds.add(candidate.id);
-      picked.push(candidate);
-    }
-  }
-  return picked;
+export const TRAITS = Object.fromEntries([
+  T('great_weapon_master', '거대 무기 달인', '항상', 'rare', '공격력 +40%, 공격 속도 -8%'),
+  T('sharpshooter', '명사수', '항상', 'rare', '공격력 +20%, 치명타 +10%, 원거리 사거리 증가'),
+  T('alert_initiative', '선제권', '항상', 'common', '공격 속도 +30%'),
+  T('iron_will', '강철의 의지', '항상', 'common', '최대 체력 +40%, 받는 피해 -12%'),
+  T('lucky_d20', '운명의 d20', '항상', 'epic', '치명타 +15%, 치명타 피해 +35%'),
+  T('dragon_heart', '용의 심장', '항상', 'legendary', '공격력 +28%, 체력 +30%, 공격 속도 +15%'),
+  T('sentinel_shield', '파수꾼의 방벽', '전투 시작', 'common', '체력 +25%, 최대 체력 30%의 보호막'),
+  T('vampiric_fangs', '흡혈의 송곳니', '적중 시', 'common', '입힌 피해의 12%만큼 회복'),
+  T('frost_bite', '서리 광선', '적중 시', 'common', '2.5초 동안 적을 40% 느리게'),
+  T('venom_blade', '맹독 칼날', '적중 시', 'common', '최대 6번 쌓이는 독 (중첩당 초당 공격력 8%)'),
+  T('chain_lightning', '연쇄 번개', '적중 시', 'epic', '30% 확률로 적 3명에게 공격력 60% 번개'),
+  T('assassins_mark', '암살자의 표식', '적중 시', 'rare', '4초 동안 대상이 받는 모든 피해 +25%'),
+  T('twin_spell', '이중 시전', '공격 시', 'epic', '40% 확률로 한 번 더 공격'),
+  T('contagious_inspiration', '전염성 영감', '공격 시', 'rare', '25% 확률로 가까운 아군 2명을 3초간 고무'),
+  T('ricochet_shot', '도탄', '적중 시', 'rare', '원거리: 적 2명에게 튕김 / 근접: 옆의 적도 50% 피해'),
+  T('fireball_mastery', '화염 숙련', '치명타 시', 'rare', '주변에 공격력 70% 폭발 + 3초 화상'),
+  T('arcane_echo', '비전 메아리', '스킬 시', 'epic', '스킬을 쓴 뒤 마나 45% 환급'),
+  T('divine_smite', '신성한 강타', '3타마다', 'epic', '주변 적에게 공격력 140% 신성 폭발'),
+  T('executioner', '처형자', '체력 40% 이하', 'rare', '약해진 적에게 피해 +55%'),
+  T('giant_slayer', '거인 학살자', '보스', 'rare', '보스와 정예에게 피해 +45%'),
+  T('thorn_mail', '가시 갑옷', '맞을 때', 'common', '공격력의 60%로 반격'),
+  T('berserker_rage', '광전사의 분노', '체력 낮을수록', 'rare', '공격력 +15%, 잃은 체력만큼 최대 +60%'),
+  T('holy_nova', '성광 폭발', '처치 시', 'rare', '가까운 아군 체력 8% 회복'),
+  T('bloodlust', '피의 갈증', '처치 시', 'epic', '처치할 때마다 공격력 영구 +1 (레벨당)'),
+]) as Record<TraitId, TraitDef>;
+
+export function rollTraits(owned: TraitId[], n = 3, rng: Rng = Math.random): TraitDef[] {
+  const pool = Object.values(TRAITS).filter((t) => owned.filter((o) => o === t.id).length < 2);
+  return weightedSample(pool, n, rng);
 }
 
-export const HACKS: Record<HackId, HackDef> = {
-  loaded_dice_fighter: {
-    id: 'loaded_dice_fighter',
-    nameKo: '파이터 가중 릴',
-    nameEn: 'Fighter Reel Hack',
-    rarity: 'common',
-    cost: 45,
-    descKo: '슬롯에서 파이터 심볼 등장 확률이 대폭 상승해 합체가 쉬워집니다.',
-    icon: '🛡️',
-  },
-  loaded_dice_wizard: {
-    id: 'loaded_dice_wizard',
-    nameKo: '위저드 가중 릴',
-    nameEn: 'Wizard Reel Hack',
-    rarity: 'common',
-    cost: 45,
-    descKo: '슬롯에서 위저드 심볼 등장 확률이 대폭 상승합니다.',
-    icon: '🔮',
-  },
-  loaded_dice_ranger: {
-    id: 'loaded_dice_ranger',
-    nameKo: '레인저 가중 릴',
-    nameEn: 'Ranger Reel Hack',
-    rarity: 'common',
-    cost: 45,
-    descKo: '슬롯에서 레인저 심볼 등장 확률이 대폭 상승합니다.',
-    icon: '🏹',
-  },
-  loaded_dice_rogue: {
-    id: 'loaded_dice_rogue',
-    nameKo: '로그 가중 릴',
-    nameEn: 'Rogue Reel Hack',
-    rarity: 'common',
-    cost: 45,
-    descKo: '슬롯에서 로그 심볼 등장 확률이 대폭 상승합니다.',
-    icon: '🗡️',
-  },
-  dragon_magnet: {
-    id: 'dragon_magnet',
-    nameKo: '용의 부름 릴',
-    nameEn: 'Dragon Magnet',
-    rarity: 'legendary',
-    cost: 85,
-    descKo: '와일드 드래곤 심볼 등장 확률이 2.6배 상승합니다!',
-    icon: '🐉',
-  },
-  super_elastic: {
-    id: 'super_elastic',
-    nameKo: '초탄성 마법 테이블',
-    nameEn: 'Hyper Bounce',
-    rarity: 'rare',
-    cost: 55,
-    descKo: '영웅 오브의 반발력이 +25% 증가해 더 오래 튕기며 연쇄 충돌을 일으킵니다.',
-    icon: '🎱',
-  },
-  bullseye_triple: {
-    id: 'bullseye_triple',
-    nameKo: '중앙 황금 d20 강화',
-    nameEn: 'Triple Bullseye',
-    rarity: 'epic',
-    cost: 75,
-    descKo: '중앙 d20 타깃의 배율이 ×2에서 ×3으로 폭증합니다!',
-    icon: '💎',
-  },
-  sacrifice_refund: {
-    id: 'sacrifice_refund',
-    nameKo: '영혼 환급의 제단',
-    nameEn: 'Soul Refund',
-    rarity: 'rare',
-    cost: 60,
-    descKo: '영웅 희생 폭발 시 다음 발사 대기열에 랜덤 Lv.1 영웅 1명 + 골드 +15 환급!',
-    icon: '💥',
-  },
-  expanded_crit_18: {
-    id: 'expanded_crit_18',
-    nameKo: '챔피언 주사위 (18~20)',
-    nameEn: 'Expanded Crit',
-    rarity: 'epic',
-    cost: 70,
-    descKo: 'd20 굴림 시 18 이상이면 대성공(Nat 20) 취급 + 모든 영웅 치명타 +10%.',
-    icon: '🎲',
-  },
-  free_first_reroll: {
-    id: 'free_first_reroll',
-    nameKo: '여관 주인의 무료 리롤',
-    nameEn: 'Tavern Free Spin',
-    rarity: 'rare',
-    cost: 55,
-    descKo: '매 웨이브 소환 페이즈마다 무료 슬롯 스핀 +1회를 추가로 얻습니다.',
-    icon: '🎰',
-  },
-  pad_overcharge: {
-    id: 'pad_overcharge',
-    nameKo: '룬 패드 과충전',
-    nameEn: 'Overcharged Pads',
-    rarity: 'epic',
-    cost: 68,
-    descKo: '테이블의 ATK/SPD/CRIT/HP 스탯 패드 보너스 효과가 1.6배 강화됩니다.',
-    icon: '⚡',
-  },
-  twin_launch: {
-    id: 'twin_launch',
-    nameKo: '매직 미러 발사대',
-    nameEn: 'Mirror Launcher',
-    rarity: 'legendary',
-    cost: 90,
-    descKo: '매 웨이브 첫 번째 발사 시 같은 클래스의 Lv.1 환영 영웅이 함께 발사됩니다!',
-    icon: '🪞',
-  },
-};
+export function weightedSample<X extends { rarity: Rarity }>(source: X[], n: number, rng: Rng): X[] {
+  const pool = [...source];
+  const out: X[] = [];
+  while (out.length < n && pool.length) {
+    let r = rng() * pool.reduce((s, x) => s + RARITY[x.rarity].weight, 0);
+    let i = 0;
+    while (i < pool.length - 1 && (r -= RARITY[pool[i].rarity].weight) > 0) i++;
+    out.push(pool.splice(i, 1)[0]);
+  }
+  return out;
+}
 
-export const CHARMS: Record<CharmId, CharmDef> = {
-  bag_of_holding: {
-    id: 'bag_of_holding',
-    nameKo: '바그 오브 홀딩',
-    nameEn: 'Bag of Holding',
-    rarity: 'common',
-    cost: 40,
-    descKo: '웨이브 클리어 시 추가 골드 +25 획득.',
-    icon: '🎒',
-  },
-  necklace_of_fireballs: {
-    id: 'necklace_of_fireballs',
-    nameKo: '화염구의 목걸이',
-    nameEn: 'Necklace of Fireballs',
-    rarity: 'epic',
-    cost: 75,
-    descKo: '전투 중 4.5초마다 적 무리 한가운데에 강력한 화염구를 투하합니다.',
-    icon: '☄️',
-  },
-  stone_of_good_luck: {
-    id: 'stone_of_good_luck',
-    nameKo: '행운의 돌',
-    nameEn: 'Stone of Good Luck',
-    rarity: 'common',
-    cost: 45,
-    descKo: '모든 아군 영웅의 치명타 확률 +12%.',
-    icon: '🍀',
-  },
-  ring_of_vampirism: {
-    id: 'ring_of_vampirism',
-    nameKo: '흡혈의 반지',
-    nameEn: 'Ring of Regeneration',
-    rarity: 'rare',
-    cost: 55,
-    descKo: '모든 아군 영웅에게 피해 흡혈 +10% 부여.',
-    icon: '💍',
-  },
-  belt_of_giant_strength: {
-    id: 'belt_of_giant_strength',
-    nameKo: '거인의 힘 벨트',
-    nameEn: 'Belt of Giant Strength',
-    rarity: 'rare',
-    cost: 60,
-    descKo: '모든 근접 영웅(파이터·바바리안·로그)의 공격력 +38%.',
-    icon: '🏋️',
-  },
-  bards_golden_lute: {
-    id: 'bards_golden_lute',
-    nameKo: '바드의 황금 류트',
-    nameEn: "Bard's Golden Lute",
-    rarity: 'epic',
-    cost: 72,
-    descKo: '테이블에서 영웅 충돌(Bump)로 공유되는 모든 특기 시너지 효과가 2배!',
-    icon: '🎻',
-  },
-  periapt_of_revival: {
-    id: 'periapt_of_revival',
-    nameKo: '부활의 부적',
-    nameEn: 'Periapt of Wound Closure',
-    rarity: 'epic',
-    cost: 80,
-    descKo: '전투 중 각 영웅이 처음 쓰러질 때 50% 체력으로 1회 즉시 부활합니다.',
-    icon: '🕊️',
-  },
-  boots_of_haste: {
-    id: 'boots_of_haste',
-    nameKo: '신속의 장화',
-    nameEn: 'Boots of Speed',
-    rarity: 'rare',
-    cost: 58,
-    descKo: '모든 아군 영웅의 공격 속도 +22%.',
-    icon: '👢',
-  },
-  cloak_of_protection: {
-    id: 'cloak_of_protection',
-    nameKo: '보호의 망토',
-    nameEn: 'Cloak of Protection',
-    rarity: 'common',
-    cost: 48,
-    descKo: '모든 아군 영웅의 받는 피해 15% 감소.',
-    icon: '🧥',
-  },
-  wand_of_lightning: {
-    id: 'wand_of_lightning',
-    nameKo: '번개 막대',
-    nameEn: 'Wand of Lightning Bolts',
-    rarity: 'rare',
-    cost: 65,
-    descKo: '전투 중 5.5초마다 가장 체력이 높은 적 3명에게 연쇄 낙뢰를 내립니다.',
-    icon: '🌩️',
-  },
-  dragon_scale_talisman: {
-    id: 'dragon_scale_talisman',
-    nameKo: '용비늘 부적',
-    nameEn: 'Dragon Scale Talisman',
-    rarity: 'epic',
-    cost: 70,
-    descKo: '모든 아군 공격력 +15%, 피해 감소 +8%.',
-    icon: '🛡️',
-  },
-  d20_amulet: {
-    id: 'd20_amulet',
-    nameKo: '크리티컬 d20 아뮬렛',
-    nameEn: 'Amulet of Nat 20',
-    rarity: 'rare',
-    cost: 62,
-    descKo: '모든 아군의 치명타 배율 +40% 증가.',
-    icon: '🔮',
-  },
-  crown_of_greed: {
-    id: 'crown_of_greed',
-    nameKo: '탐욕의 왕관',
-    nameEn: 'Crown of Greed',
-    rarity: 'rare',
-    cost: 52,
-    descKo: '테이블 범퍼 충돌 시 골드 +3, 몬스터 처치 골드 +35%.',
-    icon: '👑',
-  },
-  scroll_of_frost: {
-    id: 'scroll_of_frost',
-    nameKo: '서리 폭풍 주문서',
-    nameEn: 'Scroll of Cone of Cold',
-    rarity: 'rare',
-    cost: 58,
-    descKo: '전투 중 6초마다 전장 전체 적을 2.5초간 얼려 이동 속도를 45% 늦춥니다.',
-    icon: '🧊',
-  },
-};
+const H = (id: HackId, nameKo: string, rarity: Rarity, descKo: string): [HackId, HackDef] => [
+  id,
+  { id, nameKo, rarity, descKo },
+];
 
-export const ALL_HACKS: HackDef[] = Object.values(HACKS);
-export const ALL_CHARMS: CharmDef[] = Object.values(CHARMS);
+export const HACKS = Object.fromEntries([
+  H('loaded_dice_fighter', '납 주사위: 파이터', 'common', '슬롯에 파이터가 2배로 나옵니다.'),
+  H('loaded_dice_wizard', '납 주사위: 위저드', 'common', '슬롯에 위저드가 2배로 나옵니다.'),
+  H('loaded_dice_ranger', '납 주사위: 레인저', 'common', '슬롯에 레인저가 2배로 나옵니다.'),
+  H('loaded_dice_rogue', '납 주사위: 로그', 'common', '슬롯에 로그가 2배로 나옵니다.'),
+  H('dragon_magnet', '무지개 자석', 'legendary', '무지개 d20이 2배로 나옵니다.'),
+  H('super_elastic', '슬라임 쿠션', 'rare', '오브가 훨씬 오래 튕깁니다.'),
+  H('bullseye_triple', '황금 과녁', 'epic', '과녁 한가운데 배율이 x2.5에서 x3.5로.'),
+  H('sacrifice_refund', '영혼 환급', 'rare', '웨이브마다 첫 희생은 Lv.1 오브와 15골드로 돌아옵니다.'),
+  H('expanded_crit_18', '챔피언의 주사위', 'epic', 'd20이 18 이상이면 대성공. 모든 용사 치명타 +10%.'),
+  H('free_first_reroll', '단골 손님', 'rare', '웨이브마다 첫 소환이 공짜.'),
+  H('pad_overcharge', '발판 과충전', 'epic', '능력치 발판 효과 1.6배.'),
+  H('twin_launch', '거울 발사대', 'legendary', '웨이브마다 첫 발사 때 Lv.1 분신이 함께 나갑니다.'),
+]) as Record<HackId, HackDef>;
+
+export const MAX_HACKS = 5;
+
+const C = (id: CharmId, nameKo: string, rarity: Rarity, cost: number, descKo: string): [CharmId, CharmDef] => [
+  id,
+  { id, nameKo, rarity, cost, descKo },
+];
+
+export const CHARMS = Object.fromEntries([
+  C('bag_of_holding', '무한의 가방', 'common', 60, '전장 자리 +2, 웨이브 승리 때 20골드 추가.'),
+  C('stone_of_good_luck', '행운의 돌', 'common', 60, '모든 용사 치명타 +12%.'),
+  C('cloak_of_protection', '보호의 망토', 'common', 65, '모든 용사가 받는 피해 -15%.'),
+  C('ring_of_vampirism', '흡혈의 반지', 'rare', 80, '모든 용사가 입힌 피해의 8%를 회복.'),
+  C('belt_of_giant_strength', '거인의 허리띠', 'rare', 90, '근접 용사 공격력 +35%.'),
+  C('boots_of_haste', '신속의 장화', 'rare', 85, '모든 용사 공격 속도 +20%.'),
+  C('wand_of_lightning', '번개 막대', 'rare', 90, '5초마다 체력이 높은 적 3명에게 낙뢰.'),
+  C('scroll_of_frost', '서리 폭풍 주문서', 'rare', 75, '6초마다 모든 적을 2.5초 동안 느리게.'),
+  C('d20_amulet', 'd20 목걸이', 'rare', 80, '모든 용사 치명타 피해 +40%.'),
+  C('crown_of_greed', '탐욕의 왕관', 'rare', 70, '당구판 동전 +2개, 처치 골드 +35%.'),
+  C('necklace_of_fireballs', '화염구 목걸이', 'epic', 110, '4초마다 적 무리에 화염구.'),
+  C('bards_golden_lute', '황금 류트', 'epic', 110, '부딪힐 때 나눠 주는 특기가 2배.'),
+  C('dragon_scale_talisman', '용비늘 부적', 'epic', 115, '공격력 +15%, 받는 피해 -8%.'),
+  C('periapt_of_revival', '부활의 목걸이', 'epic', 120, '용사가 처음 쓰러지면 체력 50%로 부활.'),
+]) as Record<CharmId, CharmDef>;
+
+export const MAX_CHARMS = 6;
+export const sellPrice = (id: CharmId) => Math.floor(CHARMS[id].cost / 2);
