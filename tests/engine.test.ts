@@ -159,6 +159,8 @@ describe('Auto-Battler Wave Defense Engine', () => {
     expect(btl.status).toBe('victory');
     expect(btl.goldEarned).toBeGreaterThan(20);
     expect(btl.killedCount).toBe(btl.totalEnemiesCount);
+    expect(btl.scrollX).toBeGreaterThan(100);
+    expect(btl.distanceMeters).toBeGreaterThan(3);
   });
 
   it('defeats Wave 5 Owlbear Boss with an upgraded merged squad', () => {

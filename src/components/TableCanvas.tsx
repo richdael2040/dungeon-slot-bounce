@@ -209,11 +209,13 @@ export const TableCanvas: React.FC<TableCanvasProps> = ({
       }
     }
 
-    // Check clicking a hero on the table
+    // Check clicking a hero on the table or marching in battle
     for (let i = currentHeroes.length - 1; i >= 0; i--) {
       const h = currentHeroes[i];
       if (!h.alive && phase === 'BATTLE') continue;
-      if (Math.hypot(pt.x - h.x, pt.y - h.y) <= h.radius + 7) {
+      const hitCenterY = phase === 'BATTLE' ? h.y - (h.classId === 'dragon' ? 26 : 12) : h.y;
+      const hitR = phase === 'BATTLE' ? Math.max(26, h.radius + 8) : h.radius + 7;
+      if (Math.hypot(pt.x - h.x, pt.y - hitCenterY) <= hitR) {
         onSelectHero(h.id);
         return;
       }

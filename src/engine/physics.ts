@@ -123,7 +123,11 @@ export function createHeroEntity(
     hitFlash: 0,
     attackFlash: 0,
     mergeGlow: 0,
-    facingAngle: -Math.PI / 2,
+    facingAngle: 0,
+    walkPhase: Math.random() * Math.PI * 2,
+    isMoving: false,
+    formationX: x,
+    formationY: y,
     totalDamageDealt: 0,
   };
 }

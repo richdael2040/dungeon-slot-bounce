@@ -71,7 +71,7 @@ export default function App() {
   const [muted, setMuted] = useState<boolean>(false);
   const [showCodex, setShowCodex] = useState<boolean>(false);
   const [hasLaunchedThisWave, setHasLaunchedThisWave] = useState<boolean>(false);
-  const [battleHud, setBattleHud] = useState({ killed: 0, total: 0, aliveHeroes: 0 });
+  const [battleHud, setBattleHud] = useState({ killed: 0, total: 0, aliveHeroes: 0, distanceMeters: 0 });
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
   const [endlessUnlocked, setEndlessUnlocked] = useState<boolean>(false);
 
@@ -174,6 +174,7 @@ export default function App() {
         killed: btl.killedCount,
         total: btl.totalEnemiesCount,
         aliveHeroes: btl.heroes.filter((h) => h.alive).length,
+        distanceMeters: Math.floor(btl.distanceMeters),
       });
     }
   }, [phase]);
@@ -252,6 +253,7 @@ export default function App() {
       killed: 0,
       total: btl.totalEnemiesCount,
       aliveHeroes: btl.heroes.length,
+      distanceMeters: 0,
     });
     setHeroesSnapshot([...btl.heroes]);
     setPhase('BATTLE');
@@ -450,16 +452,16 @@ export default function App() {
                         disabled={heroesSnapshot.length === 0 || pendingMerges.length > 0}
                         onClick={handleStartBattle}
                       >
-                        ⚔️ 전투 개시! {queuedHeroes.length > 0 ? `(대기 ${queuedHeroes.length}명 보관)` : ''}
+                        ⚔️ 던전 진군 개시! {queuedHeroes.length > 0 ? `(대기 ${queuedHeroes.length}명 보관)` : ''}
                       </button>
                     </div>
                   </>
                 ) : (
                   <>
                     <div className="arena-status">
-                      <span className="phase-tag battle">PHASE 3 · 자동 웨이브 방어</span>
+                      <span className="phase-tag battle">PHASE 3 · 횡스크롤 던전 진군</span>
                       <span className="hint-text">
-                        처치: <strong>{battleHud.killed} / {battleHud.total}</strong> · 생존 영웅: <strong>{battleHud.aliveHeroes}명</strong>
+                        진군: <strong>{battleHud.distanceMeters}m</strong> · 처치: <strong>{battleHud.killed} / {battleHud.total}</strong> · 생존: <strong>{battleHud.aliveHeroes}명</strong>
                       </span>
                     </div>
                     <div className="wave-progress-wrap">

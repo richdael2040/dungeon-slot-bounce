@@ -195,8 +195,8 @@ export const CodexModal: React.FC<CodexModalProps> = ({ onClose }) => {
             <p>같은 클래스 + 같은 레벨끼리 부딪히면 합체(Lv+1 + D&amp;D 피트 3택1)! 테이블 영웅을 클릭해 <strong>희생 폭발</strong>을 쓰면 전체 오브를 강하게 튕겨 연쇄 합체를 유도할 수 있습니다.</p>
           </div>
           <div className="codex-step">
-            <strong>4. ⚔️ 4지역 웨이브 디펜스</strong>
-            <p>고블린 협곡 → 언더다크(비홀더) → 네크로폴리스(아크 리치) → 화산 둥지(티아맷) 20웨이브 돌파 후 무한 심연 도전!</p>
+            <strong>4. ⚔️ 4지역 횡스크롤 던전 진군</strong>
+            <p>강화한 D&amp;D 파티가 전위·후위 대형을 이뤄 횃불 던전 복도를 오른쪽으로 전진하며 오울베어·비홀더·아크 리치·티아맷을 돌파합니다!</p>
           </div>
         </div>
 
@@ -237,8 +237,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onStart, onOpenCodex }
           <span>SLOT BOUNCE</span>
         </h1>
         <p className="title-sub">
-          5×3 슬롯머신으로 D&amp;D 영웅을 소환하고, 물리 테이블 위로 당겨 쏘아<br />
-          <strong>충돌 시너지 · 합체 전직 · d20 크리티컬</strong>로 몬스터 군단을 막아내세요!
+          5×3 슬롯으로 D&amp;D 영웅을 소환하고 바운스 테이블에서 충돌 합체로 강화한 뒤,<br />
+          <strong>전진하는 D&amp;D 파티</strong>를 이끌어 몬스터 군단과 던전 보스를 돌파하세요!
         </p>
 
         <div className="title-heroes-strip">
@@ -254,7 +254,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onStart, onOpenCodex }
           <div>🎰 5×3 슬롯 &amp; 29 패턴 + 🐉 드래곤 각성</div>
           <div>🎱 알까기 물리 바운스 &amp; 충돌 합체 피트</div>
           <div>🎲 중앙 d20 ×2 타깃 &amp; 💥 희생 대폭발</div>
-          <div>👹 4개 던전 지역 · 비홀더/리치/티아맷 보스</div>
+          <div>⚔️ 횡스크롤 던전 전진 전투 · 비홀더/리치/티아맷 보스</div>
         </div>
 
         <div className="title-cta-row">

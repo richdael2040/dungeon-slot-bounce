@@ -225,6 +225,10 @@ export interface HeroEntity {
   attackFlash: number;
   mergeGlow: number;
   facingAngle: number;
+  walkPhase: number;
+  isMoving: boolean;
+  formationX: number;
+  formationY: number;
   totalDamageDealt: number;
 }
 
@@ -298,6 +302,8 @@ export interface EnemyEntity {
   poisonStacks: number;
   poisonTimer: number;
   markedTimer: number;
+  walkPhase: number;
+  attackFlash: number;
 }
 
 export interface Projectile {
@@ -425,3 +431,6 @@ export const WALL_PAD = 30;
 export const LAUNCHER_X = TABLE_WIDTH / 2;
 export const LAUNCHER_Y = TABLE_HEIGHT - 62;
 export const DEFENSE_LINE_Y = TABLE_HEIGHT - 36;
+export const LANE_MIN_Y = 235;
+export const LANE_MAX_Y = 468;
+export const RETREAT_LINE_X = 16;
